@@ -12,6 +12,10 @@ const brandSettingSchema = new mongoose.Schema({
     bankName: { type: String, default: '' },
     accountNumber: { type: String, default: '' },
     accountName: { type: String, default: '' },
+    // Optional second bank account (shown on invoices under the first one)
+    bankName2: { type: String, default: '' },
+    accountNumber2: { type: String, default: '' },
+    accountName2: { type: String, default: '' },
     logoUrl: { type: String, default: '' },
     primaryColor: { type: String, default: '#000000' },
     secondaryColor: { type: String, default: '#ffffff' },
