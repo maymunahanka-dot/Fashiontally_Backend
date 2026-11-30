@@ -395,6 +395,8 @@ module.exports = {
   PLAN_PRICES,
   YEARLY_PLAN_PRICES,
   billingFor,
+  newSubscriptionEnd,
+  newSubscriptionStart,
   planCoveredBy,
   notifyPaymentFailed,
   pushPaymentSuccess,

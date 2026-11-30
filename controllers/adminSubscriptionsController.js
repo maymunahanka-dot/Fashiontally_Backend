@@ -124,6 +124,9 @@ const getSubscriptionHistory = async (req, res) => {
           gateway: p.gateway,
           reference: p.providerTransactionId || p.transactionId || '',
           paidAt: p.paidAt || p.createdAt,
+          method: p.paymentMethod || '',
+          note: p.note || '',
+          recordedBy: p.recordedBy || '',
         })),
         adminLog: (user.adminLog || []).slice().reverse(),
       },
@@ -287,4 +290,196 @@ const recoverPayment = async (req, res) => {
   }
 };
 
-module.exports = { getSubscriptions, getSubscriptionHistory, grantTrial, cancelSubscription, recoverPayment };
+/**
+ * POST record a payment the customer made outside the app (bank transfer, cash...).
+ * It is a real paid subscription, the same as a Flutterwave payment:
+ * - a 'successful' payment is saved (gateway 'manual'), so it shows in payment history and revenue
+ * - the plan becomes paid (not a trial); renewing a paid plan early adds the time after its end
+ * - the usual receipt email and "payment successful" notification are sent
+ * - it counts for Refer & Earn like any other payment
+ * Body: { email, planType, billingCycle: 'monthly'|'yearly', amount, method, reference?, paidAt? (YYYY-MM-DD), notes? }
+ */
+const PAYMENT_METHODS = { bank_transfer: 'Bank transfer', cash: 'Cash', pos: 'POS', other: 'Other' };
+
+const recordPayment = async (req, res) => {
+  try {
+    const {
+      PLAN_PRICES, YEARLY_PLAN_PRICES, newSubscriptionEnd, newSubscriptionStart, pushPaymentSuccess,
+    } = require('../services/flutterwavePayment.service');
+    const { sendSubscriptionReceipt } = require('../services/emailService');
+
+    const email = String(req.body.email || '').trim();
+    const plan = String(req.body.planType || '').trim().toUpperCase();
+    const billingCycle = req.body.billingCycle === 'yearly' ? 'yearly' : 'monthly';
+    const amount = Math.round(Number(req.body.amount) * 100) / 100;
+    const method = PAYMENT_METHODS[req.body.method] ? req.body.method : 'other';
+    const reference = String(req.body.reference || '').trim().slice(0, 120);
+    const notes = String(req.body.notes || '').trim().slice(0, 500);
+    // Set by the bulk action: one reference may cover several accounts in the same batch
+    const batchId = String(req.body.batchId || '').slice(0, 60);
+
+    if (!email) return res.status(400).json({ success: false, error: 'email is required' });
+    if (!PLAN_PRICES[plan]) return res.status(400).json({ success: false, error: 'Choose Starter, Growth or Professional' });
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 10000000) {
+      return res.status(400).json({ success: false, error: 'Enter the amount paid in Naira' });
+    }
+
+    // Date paid: a day (YYYY-MM-DD), not in the future; today when left out
+    const now = new Date();
+    let paidAt = now.toISOString();
+    if (req.body.paidAt) {
+      const day = String(req.body.paidAt).slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || isNaN(new Date(`${day}T12:00:00Z`))) {
+        return res.status(400).json({ success: false, error: 'Date paid is not a valid date' });
+      }
+      if (day !== now.toISOString().slice(0, 10)) {
+        paidAt = new Date(`${day}T12:00:00Z`).toISOString();
+        if (new Date(paidAt) > now) return res.status(400).json({ success: false, error: 'Date paid cannot be in the future' });
+      }
+    }
+
+    const user = await User.findOne(byEmail(email));
+    if (!user) return res.status(404).json({ success: false, error: 'User not found' });
+
+    // The same transfer must not be recorded twice
+    if (reference) {
+      const dup = await Payment.findOne({
+        gateway: 'manual',
+        transactionId: reference,
+        ...(batchId ? { paymentBatch: { $ne: batchId } } : {}),
+      }).lean();
+      if (dup) {
+        return res.status(409).json({ success: false, error: `A payment with reference "${reference}" was already recorded (${dup.email})` });
+      }
+    }
+
+    const days = billingCycle === 'yearly' ? 365 : 30;
+    const subscriptionEndDate = newSubscriptionEnd(user, paidAt, days);
+    const subscriptionStartDate = newSubscriptionStart(user, paidAt);
+    const listPrice = (billingCycle === 'yearly' ? YEARLY_PLAN_PRICES : PLAN_PRICES)[plan];
+
+    const payment = await Payment.create({
+      id: `PAY-MANUAL-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      userId: user.uid || user.id || '',
+      email: user.email,
+      name: user.name || '',
+      phone: user.phone || '',
+      plantype: plan,
+      planPrice: amount,
+      billingCycle,
+      status: 'successful',
+      gateway: 'manual',
+      transactionId: reference,
+      paidAt,
+      paymentMethod: method,
+      note: notes,
+      recordedBy: adminName(req),
+      paymentBatch: batchId,
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
+    });
+
+    const planLabel = plan.charAt(0) + plan.slice(1).toLowerCase();
+    const endDay = subscriptionEndDate.slice(0, 10);
+    const details =
+      `Recorded ₦${amount.toLocaleString('en-NG')} ${PAYMENT_METHODS[method]} payment: ` +
+      `${planLabel} ${billingCycle} (ends ${endDay})` +
+      (reference ? `, ref ${reference}` : '') +
+      (amount !== listPrice ? ` — list price ₦${listPrice.toLocaleString('en-NG')}` : '');
+
+    const updatedUser = await User.findOneAndUpdate(
+      { _id: user._id },
+      {
+        $set: {
+          isSubscribed: true,
+          subscriptionType: 'paid',
+          planType: plan,
+          subscriptionEndDate,
+          subscriptionStartDate,
+          billingCycle,
+          isTrialActive: false,
+          payment_amount: amount,
+          payment_date: paidAt,
+          txRef: reference,
+          transactionId: payment.id,
+          updatedAt: now.toISOString(),
+        },
+        $push: { adminLog: logEntry(req, 'record_payment', details, notes) },
+      },
+      { new: true }
+    );
+
+    // Same as a Flutterwave payment: receipt email, Refer & Earn, push notification
+    sendSubscriptionReceipt(user.email, payment.toObject(), updatedUser || user).catch(() => {});
+    require('../services/referral.service').onPaymentSuccess(updatedUser || user, payment.toObject()).catch(() => {});
+    pushPaymentSuccess(updatedUser || user, payment);
+
+    console.log(`[admin] ${adminName(req)} recorded payment for ${user.email}: ${details}`);
+    res.json({
+      success: true,
+      message: `Payment recorded. ${user.name || user.email} is on ${planLabel} until ${endDay}.`,
+      details,
+      data: { paymentId: payment.id, subscriptionEndDate },
+    });
+  } catch (error) {
+    console.error('❌ recordPayment:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+};
+
+/** Runs one of the handlers above for a single user and returns what it answered (no HTTP). */
+const runFor = (handler, req, body) =>
+  new Promise((resolve) => {
+    let status = 200;
+    const res = {
+      status(code) { status = code; return res; },
+      json(out) { resolve({ status, ...out }); return res; },
+    };
+    handler({ ...req, body }, res).catch((error) => resolve({ status: 500, success: false, error: error.message }));
+  });
+
+/**
+ * POST bulk: grant free time or record a payment for several users at once.
+ * Body: { emails: [...], action: 'trial' | 'payment', ...the same fields as /grant-trial or /record-payment }
+ * Each user goes through exactly the same rules as the single action (plan, end date, receipt
+ * email, Refer & Earn, admin log). A reference can be shared by the users of one bulk payment.
+ */
+const bulkSubscriptions = async (req, res) => {
+  try {
+    const action = req.body.action;
+    if (!['trial', 'payment'].includes(action)) {
+      return res.status(400).json({ success: false, error: 'action must be "trial" or "payment"' });
+    }
+    const seen = new Set();
+    const emails = (Array.isArray(req.body.emails) ? req.body.emails : [])
+      .map((e) => String(e || '').trim())
+      .filter((e) => e && !seen.has(e.toLowerCase()) && seen.add(e.toLowerCase()));
+    if (!emails.length) return res.status(400).json({ success: false, error: 'No users selected' });
+    if (emails.length > 200) return res.status(400).json({ success: false, error: 'At most 200 users at a time' });
+
+    const { emails: _all, action: _a, ...common } = req.body;
+    const batchId = `BATCH-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const handler = action === 'trial' ? grantTrial : recordPayment;
+
+    const results = [];
+    for (const email of emails) {
+      const out = await runFor(handler, req, { ...common, email, ...(action === 'payment' ? { batchId } : {}) });
+      results.push({ email, ok: !!out.success, message: out.success ? out.message : out.error || 'Failed' });
+    }
+    const done = results.filter((r) => r.ok).length;
+    const failed = results.length - done;
+    console.log(`[admin] ${adminName(req)} bulk ${action}: ${done} done, ${failed} failed`);
+    res.json({
+      success: true,
+      message: `${action === 'trial' ? 'Free time given to' : 'Payment recorded for'} ${done} user(s)${failed ? `, ${failed} failed` : ''}`,
+      done,
+      failed,
+      results,
+    });
+  } catch (error) {
+    console.error('❌ bulkSubscriptions:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+};
+
+module.exports = { getSubscriptions, getSubscriptionHistory, grantTrial, cancelSubscription, recoverPayment, recordPayment, bulkSubscriptions };

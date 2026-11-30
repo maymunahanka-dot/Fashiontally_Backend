@@ -15,6 +15,11 @@ const paymentSchema = new mongoose.Schema({
     transactionId: { type: String, default: '' },
     providerTransactionId: { type: String, default: '', index: true },
     paidAt: { type: String, default: '' },
+    // Payments an admin records by hand (gateway 'manual'): how it was paid, a note, and who recorded it
+    paymentMethod: { type: String, default: '' },
+    note: { type: String, default: '' },
+    recordedBy: { type: String, default: '' },
+    paymentBatch: { type: String, default: '' }, // set when recorded with others in one bulk action
     createdAt: { type: String, default: () => new Date().toISOString() },
     updatedAt: { type: String, default: () => new Date().toISOString() },
 });

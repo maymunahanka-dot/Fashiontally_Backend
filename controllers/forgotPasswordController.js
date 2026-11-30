@@ -40,7 +40,8 @@ const sendResetLink = async (user, authUser) => {
   // ── Step 5: Send email ───────────────────────────────────
   console.log('[forgotPassword] Step 5: sending email via Brevo');
   await sendBrevoEmail({
-    to:      normalizedEmail,
+    // The account's own email (normalizedEmail only exists in forgotPassword, so using it here crashed)
+    to:      user.email,
     subject: 'Reset Your FashionTally Password',
     html: `
       <div style="font-family: Inter, Arial, sans-serif; max-width: 560px; margin: 0 auto; background: #ffffff; border-radius: 12px; overflow: hidden; border: 1px solid #e5e7eb;">
