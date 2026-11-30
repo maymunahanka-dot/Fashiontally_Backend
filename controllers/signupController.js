@@ -48,6 +48,11 @@ const signupUser = async (req, res) => {
     errors.password = 'Password must be at least 6 characters';
   }
   if (!country || !String(country).trim()) errors.country = 'Country is required';
+  // State: required on the web and the new app (they send it). Older app versions don't send it
+  // at all, so they can still sign up until they update.
+  const stateSent = Object.prototype.hasOwnProperty.call(req.body || {}, 'state');
+  const signupState = String(req.body?.state ?? '').trim().slice(0, 100);
+  if (stateSent && !signupState) errors.state = 'State is required';
   if (!businessName || !String(businessName).trim()) errors.businessName = 'Business name is required';
   if (!category || !String(category).trim()) errors.category = 'Category is required';
 
@@ -143,7 +148,7 @@ const signupUser = async (req, res) => {
           originalPhone:       phone.trim(),
           country:             country.trim(),
           language:            ['en', 'fr'].includes(req.body.language) ? req.body.language : languageForCountry(country),
-          state:               '',
+          state:               signupState,
           lga:                 '',
           address:             '',
           email:               normalizedEmail,
