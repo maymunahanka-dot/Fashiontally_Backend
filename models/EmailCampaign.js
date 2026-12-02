@@ -22,6 +22,8 @@ const recipientSchema = new mongoose.Schema(
 const emailCampaignSchema = new mongoose.Schema({
   subject: { type: String, required: true },
   message: { type: String, required: true },
+  // Optional custom URL for the "Open FashionTally" button; falls back to fashiontally.com when blank
+  buttonUrl: { type: String, default: 'https://www.fashiontally.com/' },
   // How the recipients were chosen, for the history list: 'all' | 'status' | 'selected'
   audienceType: { type: String, default: 'all' },
   audienceLabel: { type: String, default: '' },

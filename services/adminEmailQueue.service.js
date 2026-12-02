@@ -175,7 +175,7 @@ const processQueue = async ({ send, delayMs = 300, force = false } = {}) => {
 
         let res;
         try {
-          res = await sender(r.email, { name: r.name, subject: c.subject, message: c.message, campaign: true });
+          res = await sender(r.email, { name: r.name, subject: c.subject, message: c.message, buttonUrl: c.buttonUrl || '', campaign: true });
         } catch (error) {
           res = { success: false, error: error.message };
         }

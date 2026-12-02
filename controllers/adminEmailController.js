@@ -66,6 +66,7 @@ const summarize = (c, plan) => {
     id: String(c._id),
     subject: c.subject,
     message: c.message,
+    buttonUrl: c.buttonUrl || '',
     audienceType: c.audienceType,
     audienceLabel: c.audienceLabel,
     status: c.status,
@@ -155,21 +156,24 @@ const getCampaign = async (req, res) => {
 const readMessage = (body) => {
   const subject = String(body?.subject || '').trim();
   const message = String(body?.message || '').trim();
+  const buttonUrl = String(body?.buttonUrl || '').trim();
   if (!subject) return { error: 'Subject is required' };
   if (!message) return { error: 'Message is required' };
   if (subject.length > SUBJECT_MAX) return { error: `Subject is too long (max ${SUBJECT_MAX} characters)` };
   if (message.length > MESSAGE_MAX) return { error: `Message is too long (max ${MESSAGE_MAX} characters)` };
-  return { subject, message };
+  if (buttonUrl && !/^https?:\/\/.+/.test(buttonUrl)) return { error: 'Button link must start with http:// or https://' };
+  return { subject, message, buttonUrl };
 };
 
 // POST /preview: the email exactly as users will get it
 const previewEmail = async (req, res) => {
-  const { subject, message } = req.body || {};
+  const { subject, message, buttonUrl } = req.body || {};
   const name = String(req.body?.name || 'Ada Okafor');
   const built = buildAdminMessageEmail('ada@example.com', {
     name,
     subject: subject || 'Your subject',
     message: message || 'Your message will appear here.',
+    buttonUrl: buttonUrl || '',
     campaign: true,
   });
   res.json({ success: true, data: built });
@@ -206,6 +210,7 @@ const createCampaign = async (req, res) => {
     const campaign = await EmailCampaign.create({
       subject: msg.subject,
       message: msg.message,
+      buttonUrl: msg.buttonUrl || '',
       audienceType: ['selected', 'status'].includes(audience.type) ? audience.type : 'all',
       audienceLabel,
       recipients: recipients.map((u) => ({ email: u.email, name: u.name })),
@@ -233,7 +238,7 @@ const sendTest = async (req, res) => {
     if (!(await queue.claimQuota())) {
       return res.status(429).json({ success: false, error: "Today's email allowance is used up. Try again tomorrow." });
     }
-    const result = await sendAdminMessageEmail(to, { name: 'there', subject: `[Test] ${msg.subject}`, message: msg.message, campaign: true });
+    const result = await sendAdminMessageEmail(to, { name: 'there', subject: `[Test] ${msg.subject}`, message: msg.message, buttonUrl: msg.buttonUrl || '', campaign: true });
     if (!result.success) {
       await queue.refundQuota();
       return res.status(502).json({ success: false, error: result.error || 'Could not send' });

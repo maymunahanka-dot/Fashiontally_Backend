@@ -586,12 +586,13 @@ ${preheader ? `<div style="display:none;max-height:0;overflow:hidden;opacity:0;f
  * to many users (labelled "Update"); a one-off message to one user is labelled "Message".
  * Also used for the admin panel's email preview.
  */
-const buildAdminMessageEmail = (email, { name, subject, message, campaign } = {}) => {
+const buildAdminMessageEmail = (email, { name, subject, message, campaign, buttonUrl } = {}) => {
   const cleanSubject = String(subject || 'A message from FashionTally').slice(0, 150);
   const first = String(name || '').trim().split(' ')[0] || String(email).split('@')[0];
+  const resolvedUrl = String(buttonUrl || '').trim() || 'https://www.fashiontally.com/';
   return {
     subject: cleanSubject,
-    text: `Hi ${first},\n\n${String(message || '').trim()}\n\nOpen FashionTally: ${APP_URL()}\n\n© ${new Date().getFullYear()} FashionTally`,
+    text: `Hi ${first},\n\n${String(message || '').trim()}\n\nOpen FashionTally: ${resolvedUrl}\n\n© ${new Date().getFullYear()} FashionTally`,
     html: brandLayout({
       label: campaign ? 'Update' : 'Message',
       heading: escapeHtml(cleanSubject),
@@ -602,7 +603,7 @@ const buildAdminMessageEmail = (email, { name, subject, message, campaign } = {}
           .map((para) => escapeHtml(para.trim()).replace(/\n/g, '<br/>'))
           .filter(Boolean),
       ],
-      button: { text: 'Open FashionTally', url: APP_URL() },
+      button: { text: 'Open FashionTally', url: resolvedUrl },
     }),
   };
 };
