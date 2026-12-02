@@ -11,6 +11,14 @@ const userSchema = new mongoose.Schema({
   // App language: 'en' or 'fr' (set from the country at sign-up, changeable in Settings)
   language:           { type: String, enum: ['en', 'fr'], default: 'en' },
   state:              { type: String, default: '' },
+  // Meta ads tracking (website dataset): where they signed up, Meta's click ids from that
+  // visit, and which one-off events were already sent (so each goes once)
+  signupSource:       { type: String, default: '' },   // 'web' | 'app' ('' = before this was recorded)
+  metaFbp:            { type: String, default: '' },
+  metaFbc:            { type: String, default: '' },
+  signupIp:           { type: String, default: '' },
+  signupUserAgent:    { type: String, default: '' },
+  metaSent:           { type: Object, default: {} },
   lga:                { type: String, default: '' },
   address:            { type: String, default: '' },
   email:              { type: String, required: true, unique: true },

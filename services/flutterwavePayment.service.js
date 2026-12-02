@@ -307,6 +307,8 @@ const activateFromVerifiedTransaction = async (tx, options = {}) => {
   // Refer & Earn: the first payment of a referred customer earns the referrer a reward
   require('./referral.service').onPaymentSuccess(updatedUser || user, payment.toObject()).catch(() => {});
   pushPaymentSuccess(updatedUser || user, payment);
+  // Meta ads (server side): Purchase, plus Subscribe for a first payment. Same event id as the browser.
+  require('./metaCapi').trackPayment(updatedUser || user, payment.toObject(), { gateway: payment.gateway }).catch(() => {});
 
   return {
     alreadyProcessed: false,

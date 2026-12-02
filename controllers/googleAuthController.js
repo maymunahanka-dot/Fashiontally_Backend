@@ -222,7 +222,10 @@ const googleAuth = async (req, res) => {
 
     console.log('[googleAuth] Success ✅');
     if (mongoUser) User.updateOne({ _id: mongoUser._id }, { $set: { lastLoginAt: new Date().toISOString() } }).catch(() => {});
-    res.json({ success: true, token, isNewUser, user: mongoUser });
+    // Meta ads: only a brand-new account counts as a registration + trial start
+    const meta = isNewUser && mongoUser ? await require('../services/metaCapi').onNewAccount(mongoUser, req) : null;
+
+    res.json({ success: true, token, isNewUser, user: mongoUser, meta });
 
   } catch (error) {
     console.error('[googleAuth] Error:', error.message);

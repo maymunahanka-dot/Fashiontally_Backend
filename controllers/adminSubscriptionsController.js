@@ -413,6 +413,8 @@ const recordPayment = async (req, res) => {
     sendSubscriptionReceipt(user.email, payment.toObject(), updatedUser || user).catch(() => {});
     require('../services/referral.service').onPaymentSuccess(updatedUser || user, payment.toObject()).catch(() => {});
     pushPaymentSuccess(updatedUser || user, payment);
+    // Meta ads (server side): a verified payment, like the gateway payments
+    require('../services/metaCapi').trackPayment(updatedUser || user, payment.toObject(), { gateway: 'manual' }).catch(() => {});
 
     console.log(`[admin] ${adminName(req)} recorded payment for ${user.email}: ${details}`);
     res.json({

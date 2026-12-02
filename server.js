@@ -63,6 +63,9 @@ startEmailAutomationScheduler();
 const { startPushAutomationScheduler } = require('./services/pushAutomation');
 startPushAutomationScheduler();
 
+// Meta ads: hourly TrialExpired + first client/invoice/appointment/order events (needs META_CAPI_TOKEN)
+require('./services/metaEventsJob').startMetaEventsScheduler();
+
 // ── Refer & Earn: release rewards after their hold period ─────
 const { startReferralScheduler } = require('./services/referral.service');
 startReferralScheduler();

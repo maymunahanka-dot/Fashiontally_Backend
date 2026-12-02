@@ -194,7 +194,10 @@ const signupUser = async (req, res) => {
       console.error('[signup] BrandSetting failed (non-fatal):', brandErr.message);
     }
 
-    res.status(201).json({ success: true, message: 'User created successfully', user: newUser });
+    // Meta ads: CompleteRegistration + StartTrial (server), ids for the browser to send the same events
+    const meta = newUser ? await require('../services/metaCapi').onNewAccount(newUser, req) : null;
+
+    res.status(201).json({ success: true, message: 'User created successfully', user: newUser, meta });
 
     // ── Step 9: Welcome email via Brevo (non-blocking) ───────
     sendWelcomeEmail(normalizedEmail, name);
