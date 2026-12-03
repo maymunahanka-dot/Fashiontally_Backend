@@ -9,6 +9,7 @@
  */
 const User = require('../models/User');
 const Payment = require('../models/Payment');
+const meta = require('../services/metaCapi');
 
 const USER_FIELDS =
   'uid id name email state country createdAt signupSource metaFbc metaSent subscriptionType isTrialActive planType billingCycle subscriptionEndDate trialStartDate';
@@ -166,4 +167,28 @@ const getUsers = async (req, res) => {
   }
 };
 
-module.exports = { getSummary, getUsers };
+// GET /api/admin/meta-ads/setup — is the Conversions API ready? (never returns the token)
+const getSetup = (req, res) => {
+  res.json({
+    success: true,
+    data: {
+      tokenSet: meta.enabled(),
+      dataset: meta.datasetId(),
+      liveTestCode: Boolean(String(process.env.META_TEST_EVENT_CODE || '').trim()),
+    },
+  });
+};
+
+// POST /api/admin/meta-ads/test-event { testCode } — one test event, shows Meta's reply
+const postTestEvent = async (req, res) => {
+  try {
+    const result = await meta.sendTestEvent(req.body?.testCode);
+    console.log(`[admin meta-ads] test event by ${req.admin?.email || 'admin'}: ${result.sent ? 'sent' : result.reason}`);
+    res.status(result.sent ? 200 : 400).json({ success: result.sent, data: result, error: result.sent ? undefined : result.reason });
+  } catch (error) {
+    console.error('[admin meta-ads] test event:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+};
+
+module.exports = { getSummary, getUsers, getSetup, postTestEvent };

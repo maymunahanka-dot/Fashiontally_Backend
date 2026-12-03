@@ -74,7 +74,9 @@ const userData = (user = {}, req) => {
  * Sends one event. Fire-and-forget: returns a promise that always resolves
  * ({ sent: boolean, reason?: string }).
  */
-const sendEvent = async ({ eventName, eventId, user, req, customData, eventTime, sourcePath = '/' }) => {
+const sendEvent = async ({ eventName, eventId, user, req, customData, eventTime, sourcePath = '/', testCode }) => {
+  // testCode: only for one-off test events (admin / script); otherwise META_TEST_EVENT_CODE is used
+  const code = String(testCode || TEST_CODE() || '').trim();
   try {
     if (!enabled()) return { sent: false, reason: 'no token' };
     if (!isWebsiteUser(user)) return { sent: false, reason: 'app user' };
@@ -87,7 +89,7 @@ const sendEvent = async ({ eventName, eventId, user, req, customData, eventTime,
       ...(eventId ? { event_id: String(eventId).slice(0, 200) } : {}),
       ...(customData ? { custom_data: customData } : {}),
     };
-    const body = { data: [event], ...(TEST_CODE() ? { test_event_code: TEST_CODE() } : {}) };
+    const body = { data: [event], ...(code ? { test_event_code: code } : {}) };
     const res = await fetch(`https://graph.facebook.com/${API_VERSION}/${PIXEL_ID()}/events?access_token=${encodeURIComponent(TOKEN())}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -99,12 +101,36 @@ const sendEvent = async ({ eventName, eventId, user, req, customData, eventTime,
       console.warn(`[meta-capi] ${eventName} rejected: ${out?.error?.message || res.status}`);
       return { sent: false, reason: out?.error?.message || `HTTP ${res.status}` };
     }
-    console.log(`[meta-capi] ${eventName} sent${TEST_CODE() ? ' (test)' : ''} id=${eventId || '-'}`);
-    return { sent: true };
+    console.log(`[meta-capi] ${eventName} sent${code ? ' (test)' : ''} id=${eventId || '-'}`);
+    return { sent: true, response: out };
   } catch (error) {
     console.warn(`[meta-capi] ${eventName} failed: ${error.message}`);
     return { sent: false, reason: error.message };
   }
+};
+
+/**
+ * One test event for Events Manager → Test Events (admin button / script). Always uses the
+ * given TEST code, so it can never count as a real event. Made-up person, nothing saved.
+ */
+const sendTestEvent = async (testCode) => {
+  const code = String(testCode || '').trim();
+  const dataset = PIXEL_ID();
+  const eventName = 'CompleteRegistration';
+  const eventId = `test-${Date.now()}`;
+  const base = { eventName, dataset, testCode: code, eventId };
+  if (!/^TEST\w+$/i.test(code)) return { ...base, sent: false, reason: 'Enter the test code from Events Manager → Test Events (starts with TEST).' };
+  if (!enabled()) return { ...base, sent: false, reason: 'META_CAPI_TOKEN is not set on the server.' };
+  const result = await sendEvent({
+    eventName,
+    eventId,
+    testCode: code,
+    user: { _id: eventId, email: 'capi-test@fashiontally.test', name: 'Capi Test', state: 'Lagos', country: 'Nigeria', signupSource: 'web' },
+    req: { headers: { 'user-agent': 'FashionTally CAPI test' }, socket: { remoteAddress: '102.89.0.1' }, body: {} },
+    sourcePath: '/signup',
+    customData: { content_name: 'FashionTally account', status: 'registered' },
+  });
+  return { ...base, ...result, sentAt: new Date().toISOString() };
 };
 
 /** Event ids shared with the browser Pixel (same name + same id = counted once) */
@@ -190,4 +216,4 @@ const onNewAccount = async (user, req) => {
   }
 };
 
-module.exports = { enabled, sendEvent, trackSignup, trackPayment, onNewAccount, eventIds, isWebsiteUser, userData, normPhone };
+module.exports = { enabled, sendEvent, sendTestEvent, datasetId: () => PIXEL_ID(), trackSignup, trackPayment, onNewAccount, eventIds, isWebsiteUser, userData, normPhone };
