@@ -41,8 +41,9 @@ const editOrder = async (req, res) => {
     const { id } = req.params;
     const data = req.body;
 
+    // Same match as the list: older orders were saved without a type
     const updated = await Design.findOneAndUpdate(
-      { id, type: 'order' },
+      { id, $or: [{ type: 'order' }, { type: { $exists: false } }, { type: '' }] },
       { $set: { ...data, type: 'order', updatedAt: new Date().toISOString() } },
       { new: true }
     );
