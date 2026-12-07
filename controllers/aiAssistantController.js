@@ -46,7 +46,7 @@ async function dailyLimit(ownerEmail) {
 async function usageToday(actorEmail, limit) {
   const row = await AiUsage.findOne({ actorEmail, day: today() }).lean();
   const used = row?.messages || 0;
-  return { used, limit, remaining: Math.max(limit - used, 0) };
+  return { used, limit, remaining: Math.max(limit - used, 0), canReset: usageResetAllowed() };
 }
 
 const openChat = (actorEmail) => AiChat.findOne({ actorEmail, closed: false }).sort({ updatedAt: -1 });
@@ -84,7 +84,7 @@ const postChat = async (req, res) => {
         success: false,
         code: 'AI_DAILY_LIMIT',
         error: "You've reached today's assistant limit. It resets tomorrow.",
-        usage: { used: limit, limit, remaining: 0 },
+        usage: { used: limit, limit, remaining: 0, canReset: usageResetAllowed() },
       });
     }
 
@@ -110,7 +110,7 @@ const postChat = async (req, res) => {
       chat = new AiChat({ id: newId(), userEmail: ownerEmail, actorEmail, summary: carriedOver });
     }
 
-    const { reply, usage } = await ai.answer({
+    const { reply, actions, usage } = await ai.answer({
       ownerEmail,
       businessName: user?.businessName || '',
       chat,
@@ -137,9 +137,10 @@ const postChat = async (req, res) => {
       data: {
         chatId: chat.id,
         reply,
+        actions, // draft creates/edits for the person to confirm
         newChat,
         carriedOver: newChat ? carriedOver : '',
-        usage: { used: row.messages, limit, remaining: Math.max(limit - row.messages, 0) },
+        usage: { used: row.messages, limit, remaining: Math.max(limit - row.messages, 0), canReset: usageResetAllowed() },
       },
     });
   } catch (error) {
@@ -188,11 +189,58 @@ const postNewChat = async (req, res) => {
   }
 };
 
+// POST /api/ai/chat/action  { chatId, actionId, status: 'done'|'failed'|'cancelled', error? }
+// Records what the person did with a draft card (the save itself already went through the
+// normal endpoint from their app). Costs no AI tokens; the AI sees it on the next message.
+const ACTION_STATUSES = new Set(['done', 'failed', 'cancelled']);
+const postActionResult = async (req, res) => {
+  try {
+    const { chatId, actionId, status } = req.body || {};
+    if (!ACTION_STATUSES.has(status)) return res.status(400).json({ success: false, error: 'Bad status' });
+    const chat = await AiChat.findOne({ id: String(chatId || ''), actorEmail: actorOf(req) });
+    if (!chat) return res.status(404).json({ success: false, error: 'Chat not found' });
+    let action = null;
+    for (const m of chat.messages) {
+      action = (m.actions || []).find((a) => a && a.id === String(actionId || ''));
+      if (action) break;
+    }
+    if (!action) return res.status(404).json({ success: false, error: 'Action not found' });
+    if (action.status === 'done') return res.json({ success: true, data: { status: 'done' } }); // never undo "done"
+    action.status = status;
+    action.error = status === 'failed' ? String(req.body.error || '').slice(0, 200) : undefined;
+    action.at = new Date().toISOString();
+    chat.markModified('messages');
+    chat.updatedAt = action.at;
+    await chat.save();
+    res.json({ success: true, data: { status } });
+  } catch (error) {
+    console.error('[ai] action result:', error.message);
+    res.status(500).json({ success: false, error: error.message });
+  }
+};
+
 // GET /api/ai/usage
 const getUsage = async (req, res) => {
   try {
     const { limit } = await dailyLimit(ownerOf(req));
     res.json({ success: true, data: await usageToday(actorOf(req), limit) });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+};
+
+// POST /api/ai/usage/reset — TESTING ONLY. Works only when AI_ALLOW_USAGE_RESET=true
+// (never set it on the live server). Sets today's message count back to 0 for this
+// person; tokens and cost stay recorded.
+const usageResetAllowed = () => String(process.env.AI_ALLOW_USAGE_RESET || '').toLowerCase() === 'true';
+
+const postResetUsage = async (req, res) => {
+  if (!usageResetAllowed()) return res.status(403).json({ success: false, error: 'Usage reset is turned off.' });
+  try {
+    const actorEmail = actorOf(req);
+    await AiUsage.updateOne({ actorEmail, day: today() }, { $set: { messages: 0 } });
+    const { limit } = await dailyLimit(ownerOf(req));
+    res.json({ success: true, data: await usageToday(actorEmail, limit) });
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });
   }
@@ -242,4 +290,4 @@ const getAdminUsage = async (req, res) => {
   }
 };
 
-module.exports = { postChat, getChat, postNewChat, getUsage, getAdminUsage };
+module.exports = { postChat, getChat, postNewChat, postActionResult, getUsage, postResetUsage, usageResetAllowed, getAdminUsage };

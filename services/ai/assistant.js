@@ -1,5 +1,6 @@
 /**
- * FashionTally AI assistant — version 1 (read-only).
+ * FashionTally AI assistant — reads data, and drafts creates/edits for the person to confirm
+ * (see actions.js). It never deletes and never saves anything by itself.
  *
  * How tokens are kept low:
  *   - tiny system prompt; the how-to guide is fetched one topic at a time (get_help tool)
@@ -10,7 +11,11 @@
  *   - replies capped at REPLY_MAX_TOKENS
  */
 const { complete } = require('./openrouter');
-const { definitions, runTool } = require('./tools');
+const { definitions: readTools, runTool } = require('./tools');
+const actions = require('./actions');
+
+const ALL_TOOLS = [...readTools, ...actions.definitions];
+const MAX_ACTIONS_PER_REPLY = 5;
 
 const RECENT_MESSAGES = 4;       // sent in full with each request
 const SUMMARY_EVERY = 8;         // un-summarised messages before the summary is refreshed
@@ -27,7 +32,9 @@ const systemPrompt = ({ businessName, summary }) => {
     '- When explaining how to do something, give the full steps from the guide as a numbered list, plus the columns/fields and tips that apply. Do not shorten the steps.',
     '- For questions about their clients, orders, invoices, appointments, stock or money, call the data tools. Never invent names, numbers or dates; if a tool finds nothing, say so.',
     '- Use the exact counts the tools return (e.g. totalOrders, orders, hasMeasurements). Before saying a client has no measurements or orders, check with get_client.',
-    '- This version can only read data. It cannot add, edit or delete. If asked to, explain the steps instead (get_help).',
+    '- To add or change records use prepare_change. It only drafts the change: the user sees a card and must tap Confirm. Never say something was saved, added or updated; say it is ready to confirm. Ask for any missing required detail first (never invent phone numbers, prices or dates).',
+    '- You cannot delete anything. If asked, say they can delete it themselves in the app.',
+    '- Notes in [brackets] after your messages say what the user did with each card (confirmed, cancelled, failed).',
     '- Amounts are in the business currency (usually Naira, ₦). Format numbers with commas.',
     '- Keep answers about data short. How-to answers may be longer so no step is left out. Reply in the language the user writes in.',
   ];
@@ -45,10 +52,19 @@ const addUsage = (total, u) => {
 /** Messages not yet covered by the summary */
 const unsummarised = (chat) => chat.messages.slice(chat.summarizedUpTo || 0);
 
+/** A message as the AI sees it: its text plus what happened to any cards it prepared */
+const STATUS_WORD = { pending: 'Not confirmed yet', done: 'Confirmed and saved', failed: 'Save failed', cancelled: 'Cancelled by user' };
+const withActions = (m) => {
+  const list = Array.isArray(m.actions) ? m.actions : [];
+  if (!list.length) return String(m.content || '');
+  const notes = list.map((a) => `[${STATUS_WORD[a.status] || a.status}: ${a.title}${a.error ? ` (${a.error})` : ''}]`);
+  return [String(m.content || ''), ...notes].join('\n');
+};
+
 /** Short summary of older messages, merged with the existing summary. */
 async function summarise(oldSummary, messages, total) {
   if (!messages.length) return oldSummary;
-  const transcript = messages.map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${String(m.content).slice(0, 600)}`).join('\n');
+  const transcript = messages.map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${withActions(m).slice(0, 600)}`).join('\n');
   const { message, usage } = await complete({
     maxTokens: 150,
     messages: [
@@ -79,7 +95,7 @@ async function carryOverSummary(chat, total) {
 async function answer({ ownerEmail, businessName, chat, text }) {
   const total = { tokensIn: 0, tokensOut: 0, cost: 0, lastTokensIn: 0 };
 
-  const recent = unsummarised(chat).slice(-RECENT_MESSAGES).map((m) => ({ role: m.role, content: m.content }));
+  const recent = unsummarised(chat).slice(-RECENT_MESSAGES).map((m) => ({ role: m.role, content: withActions(m) }));
   const messages = [
     { role: 'system', content: systemPrompt({ businessName, summary: chat.summary }) },
     ...recent,
@@ -87,11 +103,12 @@ async function answer({ ownerEmail, businessName, chat, text }) {
   ];
 
   let reply = '';
+  const prepared = []; // draft changes for the person to confirm
   for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
     const lastRound = round === MAX_TOOL_ROUNDS;
     const { message, usage } = await complete({
       messages,
-      tools: lastRound ? undefined : definitions, // last round must answer
+      tools: lastRound ? undefined : ALL_TOOLS, // last round must answer
       maxTokens: REPLY_MAX_TOKENS,
     });
     addUsage(total, usage);
@@ -103,7 +120,19 @@ async function answer({ ownerEmail, businessName, chat, text }) {
     }
     messages.push({ role: 'assistant', content: message.content || '', tool_calls: calls });
     for (const call of calls) {
-      const result = await runTool(ownerEmail, call.function?.name, call.function?.arguments);
+      const name = call.function?.name;
+      let result;
+      if (actions.isActionTool(name)) {
+        if (prepared.length >= MAX_ACTIONS_PER_REPLY) {
+          result = { error: `At most ${MAX_ACTIONS_PER_REPLY} changes at a time. Ask the user to confirm these first.` };
+        } else {
+          const out = await actions.prepareAction(ownerEmail, name, call.function?.arguments);
+          if (out.action) prepared.push(out.action);
+          result = out.forAi;
+        }
+      } else {
+        result = await runTool(ownerEmail, name, call.function?.arguments);
+      }
       messages.push({
         role: 'tool',
         tool_call_id: call.id,
@@ -111,11 +140,11 @@ async function answer({ ownerEmail, businessName, chat, text }) {
       });
     }
   }
-  if (!reply) reply = "Sorry, I couldn't answer that. Please try asking another way.";
+  if (!reply) reply = prepared.length ? 'Please check the details below and tap Confirm.' : "Sorry, I couldn't answer that. Please try asking another way.";
 
   // Store only the texts (tool data is never kept)
   const at = new Date().toISOString();
-  chat.messages.push({ role: 'user', content: text, at }, { role: 'assistant', content: reply, at });
+  chat.messages.push({ role: 'user', content: text, at }, { role: 'assistant', content: reply, at, ...(prepared.length ? { actions: prepared } : {}) });
 
   // Refresh the summary every SUMMARY_EVERY messages, keeping the newest exchange in full
   if (unsummarised(chat).length >= SUMMARY_EVERY) {
@@ -133,7 +162,7 @@ async function answer({ ownerEmail, businessName, chat, text }) {
   chat.cost = (chat.cost || 0) + total.cost;
   chat.lastTokensIn = total.lastTokensIn;
   chat.updatedAt = at;
-  return { reply, usage: total };
+  return { reply, actions: prepared, usage: total };
 }
 
 module.exports = { answer, chatIsFull, carryOverSummary, CHAT_MAX_MESSAGES };

@@ -17,6 +17,8 @@ const aiChatSchema = new mongoose.Schema(
       role:    { type: String, enum: ['user', 'assistant'] },
       content: { type: String, default: '' },
       at:      { type: String, default: () => new Date().toISOString() },
+      // Draft changes the AI prepared (create/edit cards the person confirms or cancels)
+      actions: { type: [mongoose.Schema.Types.Mixed], default: undefined },
     }],
     tokensIn:  { type: Number, default: 0 },
     lastTokensIn: { type: Number, default: 0 }, // size of the last request sent to the AI
