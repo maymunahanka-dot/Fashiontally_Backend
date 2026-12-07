@@ -162,6 +162,8 @@ app.use('/api/admin', adminDashboardRoutes);
 app.use('/api/admin/users', adminUsersRoutes);
 app.use('/api/admin/subscriptions', adminSubscriptionsRoutes);
 app.use('/api/admin/meta-ads', adminMetaAdsRoutes);
+app.use('/api/admin/ai-usage', require('./routes/adminAiUsage')); // AI assistant cost/use
+app.use('/api/ai', require('./routes/aiAssistant'));                // AI assistant chat
 app.use('/api/admin/inbox', adminInboxRoutes);
 app.use('/api/support-ticket', supportTicketRoutes);
 app.use('/api/admin/support-tickets', adminSupportTicketRoutes);

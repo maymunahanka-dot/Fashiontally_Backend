@@ -145,7 +145,7 @@ const eventIds = {
 const trackSignup = (user, req) => {
   const plan = String(user.planType || 'trial');
   sendEvent({ eventName: 'CompleteRegistration', eventId: eventIds.registration(user), user, req, sourcePath: '/signup', customData: { content_name: 'FashionTally account', status: 'registered' } });
-  sendEvent({ eventName: 'StartTrial', eventId: eventIds.trial(user), user, req, sourcePath: '/signup', customData: { content_name: plan, currency: 'NGN', value: 0, predicted_ltv: 0 } });
+  sendEvent({ eventName: 'StartTrial', eventId: eventIds.trial(user), user, req, sourcePath: '/signup', customData: { content_name: plan, currency: 'NGN', value: 500, predicted_ltv: 500 } });
 };
 
 /**

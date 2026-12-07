@@ -35,4 +35,12 @@ const otpVerifyLimiter = limiter({
   message: 'Too many verification attempts. Please try again later.',
 });
 
-module.exports = { otpSendLimiter, otpVerifyLimiter };
+/** AI assistant: per signed-in person (use after verifyToken), on top of the daily limit. */
+const aiChatLimiter = limiter({
+  windowMinutes: 1,
+  max: 10,
+  message: 'Too many assistant messages. Please wait a minute.',
+  keyGenerator: (req) => String(req.user?.email || clientKey(req)).toLowerCase(),
+});
+
+module.exports = { otpSendLimiter, otpVerifyLimiter, aiChatLimiter };
