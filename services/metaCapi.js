@@ -62,7 +62,8 @@ const userData = (user = {}, req) => {
   const fbp = req?.body?.fbp || user.metaFbp;
   const fbc = req?.body?.fbc || user.metaFbc;
   if (fbp) ud.fbp = String(fbp).slice(0, 200);
-  if (fbc) ud.fbc = String(fbc).slice(0, 300);
+  // Send the click id exactly as received: Meta flags shortened or changed values
+  if (fbc && String(fbc).length <= 2000) ud.fbc = String(fbc).trim();
   const ip = req ? String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '').split(',')[0].trim() : user.signupIp;
   const ua = req ? req.headers['user-agent'] : user.signupUserAgent;
   if (ip) ud.client_ip_address = ip;
@@ -198,7 +199,7 @@ const onNewAccount = async (user, req) => {
     const set = {
       signupSource: source,
       metaFbp: String(body.fbp || '').slice(0, 200),
-      metaFbc: String(body.fbc || '').slice(0, 300),
+      metaFbc: String(body.fbc || '').trim().length <= 2000 ? String(body.fbc || '').trim() : '',
       signupIp: ip,
       signupUserAgent: String(req?.headers?.['user-agent'] || '').slice(0, 500),
     };
