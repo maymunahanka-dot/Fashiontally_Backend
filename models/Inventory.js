@@ -6,6 +6,7 @@ const inventorySchema = new mongoose.Schema({
     tailorId: { type: String, default: '' },
     name: { type: String, default: '' },
     sku: { type: String, default: '' },
+    barcode: { type: String, default: '' }, // QR code / barcode value (scanned or made in the app)
     category: { type: String, default: '' },
     subcategory: { type: String, default: '' },
     supplierName: { type: String, default: '' },

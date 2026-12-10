@@ -6,7 +6,8 @@ const {
   deleteInventory, 
   editInventory, 
   getInventory, 
-  getInventoryByEmail 
+  getInventoryByEmail,
+  getInventoryByCode
 } = require('../controllers/inventoryController');
 const { verifyToken } = require('../middleware/auth');
 
@@ -24,5 +25,6 @@ router.delete('/delete/:id', verifyToken, deleteInventory);
 router.put('/edit/:id', verifyToken, upload.single('image'), editInventory);
 router.get('/get/:id', verifyToken, getInventory);
 router.get('/list', verifyToken, getInventoryByEmail);
+router.get('/code/:code', verifyToken, getInventoryByCode);
 
 module.exports = router;
