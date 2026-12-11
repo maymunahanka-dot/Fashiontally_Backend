@@ -5,6 +5,12 @@
  *
  * Web = www.fashiontally.com (menu on the left). App = the mobile app (menu/tabs).
  */
+const { PLAN_PRICES, YEARLY_PLAN_PRICES } = require('../flutterwavePayment.service');
+const { TRIAL_DAYS } = require('../../config/trial');
+
+const naira = (n) => `₦${Number(n).toLocaleString('en-US')}`;
+const price = (plan) => `${naira(PLAN_PRICES[plan])} a month or ${naira(YEARLY_PLAN_PRICES[plan])} a year`;
+
 const HELP = {
   clients: `Clients
 - Add: open Clients, tap the + button at the top, fill in name and phone (email, address, notes optional), then Save.
@@ -30,12 +36,52 @@ const HELP = {
 
   appointments: `Appointments
 - Book: open Appointments, tap + (Schedule) at the top, pick client, date, time and purpose (fitting, pickup, consultation...), then Save.
-- Change or cancel: open the appointment and edit its status or time.`,
+- Change or cancel: open the appointment and edit its status or time.
+- Block days (days nobody can be booked): open Appointments and tap Block days. Tap a day to block it, tap it again to open it. Turn on "Block every weekend" to close Saturdays and Sundays.`,
 
   inventory: `Inventory
 - Add stock: open Inventory, tap + at the top, enter item name, category, quantity, unit, price and reorder point, then Save.
 - Low stock: items at or below their reorder point show as low stock.
+- Put a QR code or barcode on an item: when adding or editing the item, scan the code already on the product, type it, or make a new one with the "Make" button. Then save.
+- Find an item by its code: use Smart Scan (see the "smart_scan" guide).
+- Print or download labels: see the "labels" guide.
+- Select many items: on Inventory tap Select, tick the items (or Select all), then tap Print codes or Delete. Deleting cannot be undone.
 - Import many at once from Excel/CSV: see the "import" guide.`,
+
+  smart_scan: `Smart Scan (scan a code to see or sell an item)
+1. Open Smart Scan from the menu and start the camera. Allow the camera the first time.
+2. Point it at the QR code or barcode. You can also use a USB/Bluetooth barcode scanner, type the code, or scan from a photo.
+3. The item shows with its price and stock. Then choose:
+   - Record sale: pick the quantity; it comes off stock now.
+   - Create invoice: makes a bill for the customer; stock goes down when the invoice is saved.
+   - Add 1 to stock.
+- If no item has that code: tap "Add new item with this code", or link the code to an item you already have.
+- Camera does not start: allow the camera in the browser or phone settings and close other apps using it. In the mobile app, camera scanning needs the newest version of the app.`,
+
+  labels: `Print or download QR / barcode labels
+1. Open Inventory and tap Select, tick the items, then tap Print codes. For one item: open it and tap Print label.
+2. Items with no code are skipped; tap "Make codes for them" first.
+3. Choose the paper: A4 sticker sheet with 24 labels (70 × 37 mm) or 40 labels (52.5 × 29.7 mm), or a label printer roll 50 × 25 mm or 40 × 30 mm.
+4. Choose QR code or Barcode, how many labels per item, and what to show on the label (name, price, SKU, code number).
+5. Tap Print, or Download as a PDF or a picture (PNG).
+- A4: set Scale to 100%, and test on plain paper first.
+- Label printer (Niimbot, Xprinter...): set the paper to the label size, Scale 100% and Margins None; or download the labels and print them from the printer's own app.`,
+
+  growth_partner: `Growth Partner (also called Refer & Earn)
+Earn cash when designers you invite subscribe.
+1. Open Settings > Growth Partner (web) or More > Growth Partner (app).
+2. Copy your referral code or link and share it. On the web the link fills in the code; in the app your friend types it when signing up.
+3. You earn when that person pays for two months in a row, or one year. The amount depends on the plan they pay for.
+4. New rewards wait some days before they are ready. When your ready rewards reach the minimum, add your bank details on that page and tap Request payout. The FashionTally team checks it and sends the money to your bank.
+For the person's own code, earnings, reward amounts and minimum payout, call account_info with "referral".`,
+
+  ai_assistant: `The FashionTally AI assistant (this chat)
+- Open it with the AI button (web dashboard or app).
+- Ask about clients, orders, designs, invoices, appointments, stock, money, loyalty and feedback; the account owner can also ask about the plan, referral earnings and team. Or ask how to do something in FashionTally.
+- Voice note: tap the microphone and speak (allow the microphone once). Your words become text; then send.
+- Make changes: say what to add or edit, e.g. "Add client Ada, 0803...". It can add or edit clients, measurements, orders, appointments, stock items and invoices. A card shows the change; nothing is saved until you tap Confirm.
+- It cannot delete anything, or record income and expenses.
+- New chat starts a fresh chat. There is a daily message limit that depends on the plan and resets the next day.`,
 
   finance: `Finance
 - Record income or expense: open Finance, tap + at the top, choose Income or Expense, amount, category, date, then Save.
@@ -65,17 +111,50 @@ Tips:
 
   crm: `CRM / Loyalty
 - Open CRM to see loyalty members, points and total spent.
-- Add a member: tap + on CRM, pick the client and set points.`,
+- Add a member: tap + on CRM, pick the client and set points.
+- Feedback and ratings: open CRM > Feedback to see reviews and ratings. To add one, tap Add Feedback, pick the client, choose 1-5 stars, write the comment (optional: product, order, invoice, photo), choose if it is public, then save.`,
 
   settings: `Settings
 - Profile: Settings (web) or More > Edit Profile (app) to change name, phone, photo.
-- Brand: Settings > Brand (web) or More > Brand Details (app) for business name, logo, phone, address and bank details shown on invoices.
-- Team: invite staff from Settings > Admins (they use your business data).
-- Language: change it in Settings or on the sign-in screen.`,
+- Brand: Settings > Brand (web) or More > Brand (app). There you set the business name, logo, phone, address, brand colors, currency, invoice footer text, terms and conditions, and bank details (up to two accounts) shown on invoices.
+- Currency: choose it in Brand. Money is shown in that currency; amounts are saved in Naira.
+- Team: see the "team" guide. Notifications, password, deleting the account: see the "notifications", "security" and "delete_account" guides.
+- Language: on the sign-in screen, or in the app More > Appearance.`,
+
+  team: `Team members and what they can do
+- Only the account owner manages the team, on the web: Settings > Team. (In the app, More > Team opens the website.)
+- Invite: tap Add Admin, enter name and email, tick what they may open, then save. They get an email link to set their own password.
+- Permissions you can tick: Dashboard, Clients, Designs, Appointments, Inventory (includes Smart Scan), Invoices, Finances, CRM, Order Management, Settings. They only open the pages you tick.
+- Change or remove: in Settings > Team, edit or delete the person.
+- Team members use the owner's plan and business data. Most team members allowed: Starter 2, Growth 3, Professional 5.`,
+
+  notifications: `Notifications
+- Web: Settings > Notifications, turn Push Notifications on or off (allow it in the browser if asked).
+- App: More > Notifications, tap to turn on or off. If the phone blocks them, allow FashionTally in the phone's settings.`,
+
+  security: `Password
+- Change: Settings > Security (web) or More > Security (app). Enter the current password, the new one twice, then Update Password.
+- Forgot it: tap Forgot password on the sign-in screen.
+- If you sign in with Google, your password is managed by Google.`,
+
+  delete_account: `Delete your account
+- In the app: More, scroll down, tap Delete Account, then confirm. This permanently deletes the account and its business data and cannot be undone. A team member who does this only removes their own login.
+- Without the app: email support@fashiontally.com from your FashionTally email address and ask for the account to be deleted.`,
+
+  support: `Contact support
+- Ticket: tap Tickets at the bottom of the menu (web), or open support tickets from the menu (app). Choose the topic and the issue, say when you noticed it, describe it, add a picture if you like, then submit. Replies show under My Tickets.
+- WhatsApp: tap the support button at the bottom of the web menu.
+- Email: support@fashiontally.com. Phone: +234 912 312 4709 (Mon-Fri, 9am-5pm).`,
 
   subscription: `Subscription
-- New accounts get a free trial. After it ends, only Dashboard, Clients and Invoices stay open (up to 10 clients and 10 invoices).
-- To subscribe: open Settings > Subscription (web) or More > Subscription (app), pick Starter, Growth or Professional, monthly or yearly, and pay.`,
+- New accounts get a ${TRIAL_DAYS}-day free trial. After it ends, only Dashboard, Clients and Invoices stay open (up to 10 clients and 10 invoices).
+- To subscribe: open Settings > Subscription (web) or More > Subscription (app), pick Starter, Growth or Professional, monthly or yearly, and pay. It does not renew by itself.
+- Starter: ${price('STARTER')}. Clients, measurements, orders, designs, invoices, inventory, appointments, finance reports and CRM. Up to 2 team members.
+- Growth: ${price('GROWTH')}. Everything in Starter, plus notifications, calendar sync and enhanced CRM. Up to 3 team members.
+- Professional: ${price('PROFESSIONAL')}. Everything in Growth, plus full workflow, priority notifications and priority support. Up to 5 team members.
+- Past payments: Settings > Subscription (web), payment history tab.
+- Cancel: on the web, Settings > Subscription > Cancel Subscription, give a reason and confirm. Premium features stop at once and there are no refunds, so suggest letting the plan run out instead, since it does not renew.
+For the person's own plan and days left, call account_info with "subscription".`,
 };
 
 const TOPICS = Object.keys(HELP);

@@ -14,6 +14,7 @@ const crypto = require('crypto');
 const AiChat = require('../models/AiChat');
 const AiUsage = require('../models/AiUsage');
 const User = require('../models/User');
+const SubAdmin = require('../models/SubAdmin');
 const SystemSetting = require('../models/SystemSetting');
 const { subscriptionSummary } = require('../services/subscriptionSummary');
 const ai = require('../services/ai/assistant');
@@ -47,6 +48,13 @@ async function usageToday(actorEmail, limit) {
   const row = await AiUsage.findOne({ actorEmail, day: today() }).lean();
   const used = row?.messages || 0;
   return { used, limit, remaining: Math.max(limit - used, 0), canReset: usageResetAllowed() };
+}
+
+/** Who is asking: the owner sees everything, a team member only what they're allowed to. */
+async function whoIs(actorEmail, ownerEmail) {
+  if (actorEmail === ownerEmail) return { isOwner: true };
+  const member = await SubAdmin.findOne({ email: actorEmail }).select('permissions').lean();
+  return { isOwner: false, permissions: member?.permissions || {} };
 }
 
 const openChat = (actorEmail) => AiChat.findOne({ actorEmail, closed: false }).sort({ updatedAt: -1 });
@@ -112,6 +120,7 @@ const postChat = async (req, res) => {
 
     const { reply, actions, usage } = await ai.answer({
       ownerEmail,
+      who: await whoIs(actorEmail, ownerEmail),
       businessName: user?.businessName || '',
       chat,
       text,

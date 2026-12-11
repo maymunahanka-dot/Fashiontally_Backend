@@ -7,7 +7,8 @@
  *   - totals are counted here, not by the AI
  *
  * Safety: every query is limited to the signed-in business (ownerEmail from the token).
- * The AI never chooses whose data it reads.
+ * The AI never chooses whose data it reads. `who` is the signed-in person: account_info is for
+ * the business owner only, and team members need the matching permission for designs and CRM.
  */
 const Client = require('../../models/Client');
 const Design = require('../../models/Design');
@@ -16,6 +17,11 @@ const Appointment = require('../../models/Appointment');
 const Inventory = require('../../models/Inventory');
 const Transaction = require('../../models/Transaction');
 const Measurement = require('../../models/Measurement');
+const LoyaltyMember = require('../../models/LoyaltyMember');
+const Feedback = require('../../models/Feedback');
+const SubAdmin = require('../../models/SubAdmin');
+const User = require('../../models/User');
+const { Referral, ReferralAccount, ReferralPayout } = require('../../models/Referral');
 const { getHelp, TOPICS } = require('./helpGuide');
 
 const MAX_ROWS = 15;
@@ -79,7 +85,7 @@ const definitions = [
     type: 'function',
     function: {
       name: 'get_help',
-      description: 'Step-by-step guide for using FashionTally. Use for any "how do I..." question.',
+      description: 'Step-by-step guide for using FashionTally. Use for any "how do I..." or "what is..." question about the app. growth_partner = referral / refer and earn.',
       parameters: {
         type: 'object',
         properties: { topic: { type: 'string', enum: TOPICS } },
@@ -161,7 +167,7 @@ const definitions = [
     type: 'function',
     function: {
       name: 'check_inventory',
-      description: 'Stock items. Search by name, or list only low-stock items (at or below reorder point).',
+      description: 'Stock items. Search by name, SKU or barcode/QR code, or list only low-stock items (at or below reorder point).',
       parameters: {
         type: 'object',
         properties: { query: { type: 'string' }, low_stock_only: { type: 'boolean' }, limit: { type: 'integer' } },
@@ -180,6 +186,38 @@ const definitions = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'list_designs',
+      description: 'Saved designs. Search by name, category or client.',
+      parameters: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'integer' } } },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_crm',
+      description: 'Loyalty members (points) or customer feedback (ratings).',
+      parameters: {
+        type: 'object',
+        properties: { kind: { type: 'string', enum: ['loyalty', 'feedback'] }, query: { type: 'string', description: 'client name' }, limit: { type: 'integer' } },
+        required: ['kind'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'account_info',
+      description: "The user's own plan and days left, referral code and earnings, or team members.",
+      parameters: {
+        type: 'object',
+        properties: { what: { type: 'string', enum: ['subscription', 'referral', 'team'] } },
+        required: ['what'],
+      },
+    },
+  },
 ];
 
 // ── Handlers ────────────────────────────────────────────────────────────────
@@ -187,6 +225,9 @@ const ordersFilter = (owner) => ({
   userEmail: owner,
   $or: [{ type: 'order' }, { type: { $exists: false } }, { type: '' }, { type: null }],
 });
+
+const NO_ACCESS = { error: 'This team member has no permission for this page. Ask the account owner.' };
+const allowed = (who, permission) => !!who && (who.isOwner || who.permissions?.[permission] === true);
 
 const handlers = {
   get_help: async (_owner, { topic }) => ({ guide: getHelp(topic) }),
@@ -309,13 +350,13 @@ const handlers = {
 
   check_inventory: async (owner, { query, low_stock_only, limit }) => {
     const q = { userEmail: owner };
-    if (query && String(query).trim()) q.name = like(query);
-    let rows = await Inventory.find(q).select('name category quantity unit price reorderPoint').limit(1000).lean();
+    if (query && String(query).trim()) q.$or = ['name', 'sku', 'barcode'].map((f) => ({ [f]: like(query) }));
+    let rows = await Inventory.find(q).select('name sku barcode category quantity unit price reorderPoint').limit(1000).lean();
     if (low_stock_only) rows = rows.filter((i) => num(i.quantity) <= num(i.reorderPoint));
     return {
       count: rows.length,
       results: rows.slice(0, clampLimit(limit)).map((i) => ({
-        name: i.name, category: i.category, quantity: num(i.quantity), unit: i.unit, price: num(i.price), reorderPoint: num(i.reorderPoint),
+        name: i.name, sku: i.sku || undefined, barcode: i.barcode || 'none', category: i.category, quantity: num(i.quantity), unit: i.unit, price: num(i.price), reorderPoint: num(i.reorderPoint),
       })),
     };
   },
@@ -345,10 +386,101 @@ const handlers = {
     const top = (o) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([category, total]) => ({ category, total }));
     return { from, to, income, expense, profit: income - expense, topIncome: top(cats.income), topExpenses: top(cats.expense) };
   },
+
+  list_designs: async (owner, { query, limit }, who) => {
+    if (!allowed(who, 'designs')) return NO_ACCESS;
+    const q = { userEmail: owner, type: { $nin: ['order', '', null] } };
+    if (query && String(query).trim()) q.$or = ['name', 'title', 'category', 'customCategory', 'clientName'].map((f) => ({ [f]: like(query) }));
+    const [count, rows] = await Promise.all([
+      Design.countDocuments(q),
+      Design.find(q).select('name title category customCategory clientName price basePrice status createdAt').sort({ createdAt: -1 }).limit(clampLimit(limit)).lean(),
+    ]);
+    return {
+      count,
+      results: rows.map((d) => ({
+        name: d.name || d.title, category: d.customCategory || d.category, client: d.clientName || undefined,
+        price: num(d.price) || num(d.basePrice) || undefined, status: d.status, added: day(d.createdAt),
+      })),
+    };
+  },
+
+  list_crm: async (owner, { kind, query, limit }, who) => {
+    if (!allowed(who, 'crm')) return NO_ACCESS;
+    const re = query && String(query).trim() ? like(query) : null;
+    if (kind === 'feedback') {
+      const rows = await Feedback.find({ $or: [{ tailorId: owner }, { userEmail: owner }], ...(re ? { clientName: re } : {}) })
+        .select('clientName rating comment productName createdAt').sort({ createdAt: -1 }).limit(1000).lean();
+      const rated = rows.filter((f) => num(f.rating) > 0);
+      return {
+        count: rows.length,
+        averageRating: rated.length ? Math.round((rated.reduce((s, f) => s + num(f.rating), 0) / rated.length) * 10) / 10 : null,
+        results: rows.slice(0, clampLimit(limit)).map((f) => ({
+          client: f.clientName, rating: num(f.rating), comment: String(f.comment || '').slice(0, 120), product: f.productName || undefined, date: day(f.createdAt),
+        })),
+      };
+    }
+    const q = { tailorId: owner, ...(re ? { name: re } : {}) };
+    const [count, rows] = await Promise.all([
+      LoyaltyMember.countDocuments(q),
+      LoyaltyMember.find(q).select('name level points totalSpent lastActivity').sort({ points: -1 }).limit(clampLimit(limit)).lean(),
+    ]);
+    return {
+      count,
+      results: rows.map((m) => ({ name: m.name, level: m.level || undefined, points: num(m.points), totalSpent: num(m.totalSpent), lastActivity: day(m.lastActivity) || undefined })),
+    };
+  },
+
+  account_info: async (owner, { what }, who) => {
+    if (!who?.isOwner) return { error: 'Only the account owner can see this.' };
+
+    if (what === 'subscription') {
+      const user = await User.findOne({ email: owner }).lean();
+      if (!user) return { found: false };
+      const { subscriptionSummary } = require('../subscriptionSummary');
+      const s = subscriptionSummary(user);
+      return { plan: s.plan, status: s.status, billing: s.billingCycle, ends: day(s.endDate), daysLeft: s.daysLeft, renewsByItself: s.autoRenews };
+    }
+
+    if (what === 'referral') {
+      const ref = require('../referral.service');
+      const [settings, account, money, referrals, openPayout] = await Promise.all([
+        ref.getSettings(),
+        ReferralAccount.findOne({ email: owner }).select('code suspended bank.accountNumber').lean(),
+        ref.balances(owner),
+        Referral.find({ referrerEmail: owner }).select('status').lean(),
+        ReferralPayout.findOne({ email: owner, status: { $in: ['requested', 'approved'] } }).select('amount status').lean(),
+      ]);
+      const count = (st) => referrals.filter((r) => r.status === st).length;
+      return {
+        programOn: settings?.enabled !== false,
+        code: account?.code || 'none yet: open Growth Partner once to get a code',
+        onHold: account?.suspended || undefined,
+        signUps: referrals.length, qualified: count('paid'), madeFirstPayment: count('first_payment'), notSubscribedYet: count('registered'),
+        naira: { totalEarned: money.earned, pending: money.pending, beingChecked: money.inReview, readyToWithdraw: money.available, inAPayout: money.inPayout, paidToYou: money.paidOut },
+        rewardPerPlan: settings?.rewards, minimumPayout: settings?.minPayout, waitDays: settings?.holdDays,
+        bankDetailsAdded: !!account?.bank?.accountNumber,
+        openPayout: openPayout ? { amount: openPayout.amount, status: openPayout.status } : undefined,
+      };
+    }
+
+    if (what === 'team') {
+      // never select the password field
+      const rows = await SubAdmin.find({ invitedBy: new RegExp(`^${esc(owner)}$`, 'i') })
+        .select('name email status permissions lastLoginAt').limit(50).lean();
+      return {
+        count: rows.length,
+        members: rows.slice(0, MAX_ROWS).map((m) => ({
+          name: m.name, email: m.email, status: m.status, lastLogin: day(m.lastLoginAt) || undefined,
+          canOpen: Object.entries(m.permissions || {}).filter(([, on]) => on === true).map(([k]) => k),
+        })),
+      };
+    }
+    return { error: 'what must be subscription, referral or team' };
+  },
 };
 
 /** Runs one tool call from the AI. Bad names/args return an error object instead of throwing. */
-const runTool = async (ownerEmail, name, rawArgs) => {
+const runTool = async (ownerEmail, name, rawArgs, who) => {
   const fn = handlers[name];
   if (!fn) return { error: `Unknown tool ${name}` };
   let args = {};
@@ -359,7 +491,7 @@ const runTool = async (ownerEmail, name, rawArgs) => {
     return { error: 'Invalid arguments' };
   }
   try {
-    return await fn(ownerEmail, args);
+    return await fn(ownerEmail, args, who);
   } catch (e) {
     console.error(`[ai] tool ${name} failed:`, e.message);
     return { error: 'Could not read that data right now' };

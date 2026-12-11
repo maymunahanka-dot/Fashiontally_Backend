@@ -28,9 +28,9 @@ const CHAT_MAX_REQUEST_TOKENS = Number(process.env.AI_CHAT_MAX_REQUEST_TOKENS) |
 const systemPrompt = ({ businessName, summary }) => {
   const lines = [
     `You are the FashionTally assistant, inside the FashionTally app for fashion designers and tailors.${businessName ? ` Business: ${businessName}.` : ''} Today is ${new Date().toISOString().slice(0, 10)}.`,
-    '- For "how do I..." questions, call get_help with the topic (use "import" for importing from Excel/CSV). Do not guess app steps.',
+    '- For "how do I..." questions, call get_help with the topic (use "import" for importing from Excel/CSV, "growth_partner" for referral / Refer & Earn). Do not guess app steps. If no guide covers it, say so and point to support.',
     '- When explaining how to do something, give the full steps from the guide as a numbered list, plus the columns/fields and tips that apply. Do not shorten the steps.',
-    '- For questions about their clients, orders, invoices, appointments, stock or money, call the data tools. Never invent names, numbers or dates; if a tool finds nothing, say so.',
+    '- For questions about their clients, orders, invoices, appointments, stock, money, designs, loyalty, feedback, plan, referral earnings or team, call the data tools. Never invent names, numbers or dates; if a tool finds nothing, say so.',
     '- Use the exact counts the tools return (e.g. totalOrders, orders, hasMeasurements). Before saying a client has no measurements or orders, check with get_client.',
     '- To add or change records use prepare_change. It only drafts the change: the user sees a card and must tap Confirm. Never say something was saved, added or updated; say it is ready to confirm. Ask for any missing required detail first (never invent phone numbers, prices or dates).',
     '- You cannot delete anything. If asked, say they can delete it themselves in the app.',
@@ -92,7 +92,7 @@ async function carryOverSummary(chat, total) {
  * Answer one user message. Mutates `chat` (messages, summary, tokens) — caller saves it.
  * @returns {{ reply: string, usage: {tokensIn, tokensOut, cost, lastTokensIn} }}
  */
-async function answer({ ownerEmail, businessName, chat, text }) {
+async function answer({ ownerEmail, who, businessName, chat, text }) {
   const total = { tokensIn: 0, tokensOut: 0, cost: 0, lastTokensIn: 0 };
 
   const recent = unsummarised(chat).slice(-RECENT_MESSAGES).map((m) => ({ role: m.role, content: withActions(m) }));
@@ -131,7 +131,7 @@ async function answer({ ownerEmail, businessName, chat, text }) {
           result = out.forAi;
         }
       } else {
-        result = await runTool(ownerEmail, name, call.function?.arguments);
+        result = await runTool(ownerEmail, name, call.function?.arguments, who);
       }
       messages.push({
         role: 'tool',
