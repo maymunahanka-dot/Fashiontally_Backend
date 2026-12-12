@@ -35,11 +35,12 @@ const requireHuman = async (req, res, next) => {
   try {
     const { data } = await axios.post(
       VERIFY_URL,
-      new URLSearchParams({ secret, response: token, remoteip: req.ip || '' }).toString(),
+      // No remoteip: behind proxies it can differ from what Cloudflare saw and only adds a way to fail
+      new URLSearchParams({ secret, response: token }).toString(),
       { headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, timeout: 8000 }
     );
     if (data?.success) return next();
-    console.warn('[turnstile] rejected:', (data?.['error-codes'] || []).join(','), req.path);
+    console.warn('[turnstile] rejected:', (data?.['error-codes'] || []).join(',') || 'no reason', 'host:', data?.hostname || '-', req.path);
     return fail();
   } catch (error) {
     // Cloudflare unreachable: let the request through, the rate limits still apply
