@@ -4,8 +4,9 @@
  * Sends transactional emails via Brevo (formerly Sendinblue).
  */
 
-const { sendBrevoEmail } = require('../config/brevo');
+const { sendBrevoEmail, brevoConfigured } = require('../config/brevo');
 const { appBadges } = require('./emailBadges');
+const { claimEmail, refundEmail } = require('./emailBudget');
 
 /**
  * Emails a verification code issued by otpService.
@@ -14,14 +15,19 @@ const { appBadges } = require('./emailBadges');
  * @param {number} expiresMinutes - shown to the user
  */
 const sendEmailOTP = async (email, otp, expiresMinutes) => {
-  if (!process.env.BREVO_API_KEY) {
-    const err = 'Email OTP not configured. Add BREVO_API_KEY to .env';
+  if (!brevoConfigured('new')) {
+    const err = 'Email OTP not configured. Add NEW_BREVO_API_KEY (or BREVO_API_KEY) to .env';
     console.warn(err);
     return { success: false, error: err };
   }
 
+  if (!(await claimEmail('otp'))) {
+    return { success: false, limited: true, error: "We've sent the most codes we can today. Please try again tomorrow." };
+  }
+
   try {
     await sendBrevoEmail({
+      account: 'new',
       to:      email,
       subject: 'Your FashionTally Verification Code',
       html: `
@@ -55,6 +61,7 @@ const sendEmailOTP = async (email, otp, expiresMinutes) => {
     return { success: true };
   } catch (error) {
     console.error('❌ Brevo email OTP error:', error.response?.data || error.message);
+    await refundEmail('otp');
     return { success: false, error: error.response?.data?.message || error.message };
   }
 };
@@ -69,10 +76,11 @@ const sendEmailOTP = async (email, otp, expiresMinutes) => {
  * @param {object} user         - User record from DB (name, businessName, etc.)
  */
 const sendSubscriptionReceipt = async (email, payment, user = {}) => {
-  if (!process.env.BREVO_API_KEY) {
-    console.warn('[receipt] BREVO_API_KEY not set — skipping receipt email');
+  if (!brevoConfigured('new')) {
+    console.warn('[receipt] Brevo not set up — skipping receipt email');
     return { success: false, error: 'Email not configured' };
   }
+  await claimEmail('other', { always: true }); // a receipt always goes out, but it counts
 
   const formatCurrency = (amount) =>
     new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN', minimumFractionDigits: 0 }).format(amount || 0);
@@ -101,6 +109,7 @@ const sendSubscriptionReceipt = async (email, payment, user = {}) => {
 
   try {
     await sendBrevoEmail({
+      account: 'new',
       to:      email,
       subject: `Payment Receipt: FashionTally ${planType} Plan`,
       html: `
@@ -272,18 +281,31 @@ const emailLayout = ({ heading, paragraphs, button, note }) => `
   </div>
 `;
 
+/** About the person's own account: counted in "other" but sent even when it is full */
+const ALWAYS_SEND = ['password-changed', 'account-deleted', 'team-invite', 'subscription-cancelled', 'payment-failed'];
+/** Admin campaigns are counted by adminEmailQueue; a one-off admin message isn't counted */
+const NOT_COUNTED = ['admin-campaign', 'admin-message'];
+
 /** Sends one email; never throws, so callers can fire and forget. */
 const sendEmail = async (tag, to, subject, html, text) => {
-  if (!process.env.BREVO_API_KEY) {
-    console.warn(`[email:${tag}] BREVO_API_KEY not set — skipping email to ${to}`);
+  // Admin messages go through the old Brevo account, everything else through the new one
+  const counted = !NOT_COUNTED.includes(tag);
+  const account = counted ? 'new' : 'old';
+  if (!brevoConfigured(account)) {
+    console.warn(`[email:${tag}] Brevo not set up — skipping email to ${to}`);
     return { success: false, error: 'Email not configured' };
   }
+  if (counted && !(await claimEmail('other', { always: ALWAYS_SEND.includes(tag) }))) {
+    console.warn(`[email:${tag}] skipped for ${to}: today's allowance is used up`);
+    return { success: false, limited: true, error: "Today's email allowance is used up" };
+  }
   try {
-    await sendBrevoEmail({ to, subject, html, text });
+    await sendBrevoEmail({ to, subject, html, text, account });
     console.log(`[email:${tag}] ✅ sent to ${to}`);
     return { success: true };
   } catch (error) {
     console.error(`[email:${tag}] ❌ failed for ${to}:`, error.response?.data || error.message);
+    if (counted) await refundEmail('other');
     return { success: false, error: error.message };
   }
 };

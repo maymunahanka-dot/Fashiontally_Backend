@@ -14,12 +14,25 @@ const AuthUser = require('../models/AuthUser');
 const { sendBrevoEmail } = require('../config/brevo');
 const { appBadges } = require('../services/emailBadges');
 const { generateToken, tokenExpiry } = require('../utils/tokenUtils');
+const { claimEmail, refundEmail, budgetStatus } = require('../services/emailBudget');
+
+const RESET_COOLDOWN_MS = 2 * 60 * 1000; // one reset email per account every 2 minutes
+const LIMIT_MESSAGE = "We've sent the most password reset emails we can today. Please try again tomorrow.";
+
+/** Thrown when today's reset emails are used up */
+class ResetLimitError extends Error {
+  constructor() {
+    super(LIMIT_MESSAGE);
+    this.limited = true;
+  }
+}
 
 /**
  * Emails a 1-hour password reset link. Also used by the admin panel
  * ("Send password reset" on a user).
  */
 const sendResetLink = async (user, authUser) => {
+  if (!(await claimEmail('reset'))) throw new ResetLimitError();
   // ── Step 3: Generate token ───────────────────────────────
   console.log('[forgotPassword] Step 3: generating reset token');
   const token  = generateToken();
@@ -39,7 +52,9 @@ const sendResetLink = async (user, authUser) => {
 
   // ── Step 5: Send email ───────────────────────────────────
   console.log('[forgotPassword] Step 5: sending email via Brevo');
+  try {
   await sendBrevoEmail({
+    account: 'new',
     // The account's own email (normalizedEmail only exists in forgotPassword, so using it here crashed)
     to:      user.email,
     subject: 'Reset Your FashionTally Password',
@@ -71,7 +86,10 @@ const sendResetLink = async (user, authUser) => {
       </div>
     `,
   });
-
+  } catch (error) {
+    await refundEmail('reset');
+    throw error;
+  }
 };
 
 const forgotPassword = async (req, res) => {
@@ -85,6 +103,11 @@ const forgotPassword = async (req, res) => {
 
     const normalizedEmail = email.trim().toLowerCase();
     console.log(`[forgotPassword] email: ${normalizedEmail}`);
+
+    // Checked before looking up the account, so the answer never shows whether an email is registered
+    if ((await budgetStatus('reset')).leftToday <= 0) {
+      return res.status(429).json({ success: false, error: LIMIT_MESSAGE });
+    }
 
     // ── Step 1: Check user profile ───────────────────────────
     console.log('[forgotPassword] Step 1: checking fashiontally_users');
@@ -103,12 +126,20 @@ const forgotPassword = async (req, res) => {
       return res.json({ success: true, message: 'If this email exists, a reset link has been sent.' });
     }
 
+    // A link sent in the last 2 minutes is still on its way: don't send another
+    const issuedAt = authUser.resetTokenExpiry ? new Date(authUser.resetTokenExpiry).getTime() - 60 * 60 * 1000 : 0;
+    if (Date.now() - issuedAt < RESET_COOLDOWN_MS) {
+      console.warn(`[forgotPassword] reset already sent in the last 2 minutes: ${normalizedEmail}`);
+      return res.json({ success: true, message: 'If this email exists, a reset link has been sent.' });
+    }
+
     await sendResetLink(user, authUser);
 
     console.log('[forgotPassword] Email sent ✅');
     res.json({ success: true, message: 'If this email exists, a reset link has been sent.' });
 
   } catch (error) {
+    if (error.limited) return res.status(429).json({ success: false, error: error.message });
     console.error('[forgotPassword] Error:', error.message, error.stack);
     res.status(500).json({ success: false, error: 'Failed to send reset email. Please try again.' });
   }

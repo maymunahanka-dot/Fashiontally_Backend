@@ -39,7 +39,7 @@ const sendEmailOtp = async (req, res) => {
     const result = await sendEmailOTP(normalizedEmail, issued.code, CODE_TTL_MINUTES);
     if (!result.success) {
       await releaseOtp('email', normalizedEmail);
-      return res.status(500).json({ success: false, message: result.error || 'Failed to send OTP' });
+      return res.status(result.limited ? 429 : 500).json({ success: false, message: result.error || 'Failed to send OTP' });
     }
 
     if (isLegacyClient(req)) {

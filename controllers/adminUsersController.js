@@ -342,6 +342,7 @@ const sendPasswordReset = async (req, res) => {
     await Model.updateOne({ _id: target._id }, { $push: { adminLog: logEntry(req, 'password_reset', 'Sent a password reset email') } });
     res.json({ success: true, message: `Password reset email sent to ${target.email}` });
   } catch (error) {
+    if (error.limited) return res.status(429).json({ success: false, error: error.message });
     console.error('❌ Error:', error);
     res.status(500).json({ success: false, error: error.message });
   }

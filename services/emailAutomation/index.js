@@ -13,7 +13,8 @@
  *   - An email whose reason no longer holds (e.g. "add your first client" when they already
  *     have one) is logged as skipped and never sent. Each email goes to a user at most once.
  *   - Limits: at most 1 automated email per user per day, at least 2 days between the
- *     marketing ones (A, C, F, G), 100 automated emails a day in total (AUTOMATION_EMAIL_DAILY_LIMIT)
+ *     marketing ones (A, C, F, G), 150 automated emails a day in total (AUTOMATION_EMAIL_DAILY_LIMIT,
+ *     old Brevo account, see services/emailBudget)
  *     and at most 50 of sequence G a day. What doesn't fit waits for the next run/day,
  *     most important first: E, D, A, C, F, G.
  *   - Switches in the admin panel: a main switch and one per sequence. Everything starts off.
@@ -33,7 +34,7 @@ const Order = require('../../models/Order');
 const SubAdmin = require('../../models/SubAdmin');
 const Payment = require('../../models/Payment');
 const BrandSetting = require('../../models/BrandSetting');
-const EmailQuota = require('../../models/EmailQuota');
+const { claimEmail, refundEmail, budgetStatus } = require('../emailBudget');
 const PaymentLink = require('../../models/PaymentLink');
 const { EmailAutomationSetting, EmailAutomationTemplate, EmailAutomationLog } = require('../../models/EmailAutomation');
 const { sendBrevoEmail } = require('../../config/brevo');
@@ -51,11 +52,6 @@ const G_DAILY_LIMIT = 50;
 const PAY_LINK_TTL_MS = 7 * DAY;
 const PRIORITY = ['E', 'D', 'A', 'C', 'F', 'G'];
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-const dailyLimit = () => {
-  const n = parseInt(process.env.AUTOMATION_EMAIL_DAILY_LIMIT, 10);
-  return Number.isFinite(n) && n >= 0 ? n : 100;
-};
 
 const sendingEnabled = () => {
   const flag = process.env.AUTOMATION_EMAILS_ENABLED;
@@ -76,28 +72,14 @@ const toMs = (value) => {
 /** "Open FashionTally" links: FRONTEND_APP_URL when set, otherwise the website's sign-in page */
 const appUrl = () => String(process.env.FRONTEND_APP_URL || `${SITE_URL()}/login`).replace(/\/+$/, '');
 
-// ── Daily allowance (separate count from admin campaigns, same table) ──────────
+// ── Daily allowance: its own 150 a day on the old Brevo account (see services/emailBudget) ──
 
-const quotaDay = (day = lagosDay()) => `auto:${day}`;
-
-const claimQuota = async () => {
-  const day = quotaDay();
-  try {
-    await EmailQuota.updateOne({ day }, { $setOnInsert: { sent: 0 } }, { upsert: true });
-  } catch (error) {
-    if (error.code !== 11000) throw error;
-  }
-  const row = await EmailQuota.findOneAndUpdate({ day, sent: { $lt: dailyLimit() } }, { $inc: { sent: 1 } }, { new: true });
-  return Boolean(row);
-};
-
-const refundQuota = () => EmailQuota.updateOne({ day: quotaDay(), sent: { $gt: 0 } }, { $inc: { sent: -1 } });
+const claimQuota = () => claimEmail('auto');
+const refundQuota = () => refundEmail('auto');
 
 const quotaStatus = async () => {
-  const row = await EmailQuota.findOne({ day: quotaDay() }).lean();
-  const limit = dailyLimit();
-  const sentToday = Math.min(row?.sent || 0, limit);
-  return { limit, sentToday, leftToday: Math.max(0, limit - sentToday), day: lagosDay() };
+  const { limit, sentToday, leftToday, day } = await budgetStatus('auto');
+  return { limit, sentToday: Math.min(sentToday, limit), leftToday, day };
 };
 
 // ── Settings and templates ──────────────────────────────────────────────────
