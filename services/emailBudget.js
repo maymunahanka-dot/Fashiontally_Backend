@@ -8,8 +8,8 @@
  *   admin campaigns   150 a day (ADMIN_EMAIL_DAILY_LIMIT, counted in adminEmailQueue)
  *   auto  — automated emails                    150 a day (AUTOMATION_EMAIL_DAILY_LIMIT)
  * New Brevo account (NEW_BREVO_API_KEY), 300 a day:
- *   otp   — verification codes                  100 a day (OTP_EMAIL_DAILY_LIMIT)
- *   reset — password reset links                100 a day (RESET_EMAIL_DAILY_LIMIT)
+ *   otp   — verification codes                  150 a day (OTP_EMAIL_DAILY_LIMIT)
+ *   reset — password reset links                 50 a day (RESET_EMAIL_DAILY_LIMIT)
  *   other — welcome, receipts, plan reminders   100 a day (OTHER_EMAIL_DAILY_LIMIT)
  *           and the other account emails
  *
@@ -19,7 +19,7 @@
 const EmailQuota = require('../models/EmailQuota');
 
 const TIMEZONE = 'Africa/Lagos';
-const DEFAULTS = { otp: 100, reset: 100, other: 100, auto: 150 };
+const DEFAULTS = { otp: 150, reset: 50, other: 100, auto: 150 };
 const ENV = {
   otp: 'OTP_EMAIL_DAILY_LIMIT',
   reset: 'RESET_EMAIL_DAILY_LIMIT',
