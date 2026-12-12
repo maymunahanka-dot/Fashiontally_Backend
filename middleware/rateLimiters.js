@@ -1,15 +1,11 @@
 const { rateLimit } = require('express-rate-limit');
 
 /**
- * Client IP for rate limiting. Behind a proxy every request would share the proxy's
- * address, so prefer the first X-Forwarded-For entry. A spoofed header only escapes
- * this per-IP limit; the per-email/per-phone throttling in otpService still applies.
+ * Client IP for rate limiting. server.js trusts one proxy (nginx), so req.ip is the address
+ * nginx saw. The first X-Forwarded-For entry was used before, but a bot can set that header
+ * itself and look like a new visitor on every request.
  */
-const clientKey = (req) => {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (forwarded) return String(forwarded).split(',')[0].trim();
-  return req.ip;
-};
+const clientKey = (req) => req.ip;
 
 const limiter = ({ windowMinutes, max, message, keyGenerator = clientKey }) => rateLimit({
   windowMs: windowMinutes * 60 * 1000,

@@ -5,6 +5,8 @@ const swaggerSpec = require('./config/swagger');
 require('dotenv').config();
 
 const app = express();
+// One nginx in front: the visitor's real address is the one nginx adds (req.ip), not one a client can fake
+app.set('trust proxy', 1);
 
 // ── Middleware ────────────────────────────────────────────────
 app.use(cors({
