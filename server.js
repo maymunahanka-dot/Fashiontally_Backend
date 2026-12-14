@@ -58,6 +58,8 @@ const { startAdminEmailScheduler } = require('./services/adminEmailQueue.service
 startAdminEmailScheduler();
 
 // ── Automated emails (activation, free-to-paid, renewal...) ──
+// Test the Turnstile secret once at start-up (logs whether the human check is on)
+require('./middleware/turnstile').checkSecret().catch(() => {});
 const { startEmailAutomationScheduler } = require('./services/emailAutomation');
 startEmailAutomationScheduler();
 
