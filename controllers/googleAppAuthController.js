@@ -34,11 +34,19 @@ const sweep = () => {
 
 const log = (...args) => console.log('[googleApp]', ...args);
 
+const LIVE_REDIRECT = 'https://backend.fashiontally.com/api/auth/google/app-callback';
+
+// Must match "Authorized redirect URIs" in Google Cloud exactly (https, no port).
+// Behind nginx the backend itself sees plain http on localhost, so only a real
+// local test (http://localhost:5000 from this PC) uses http; everything else is the live https address.
 const redirectUri = (req) => {
-  if (process.env.GOOGLE_APP_REDIRECT_URI) return process.env.GOOGLE_APP_REDIRECT_URI;
-  const host = req.get('host') || 'backend.fashiontally.com';
-  const local = /^(localhost|127\.0\.0\.1|\d+\.\d+\.\d+\.\d+)(:\d+)?$/.test(host);
-  return `${local ? 'http' : 'https'}://${host}/api/auth/google/app-callback`;
+  if (process.env.GOOGLE_APP_REDIRECT_URI) return process.env.GOOGLE_APP_REDIRECT_URI.trim();
+  const forwardedHost = String(req.get('x-forwarded-host') || '').split(',')[0].trim();
+  const host = forwardedHost || String(req.get('host') || '');
+  const local = /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host) && !req.get('x-forwarded-for');
+  if (local) return `http://${host}/api/auth/google/app-callback`;
+  if (/^[\w.-]+\.[a-z]{2,}$/i.test(host)) return `https://${host}/api/auth/google/app-callback`;
+  return LIVE_REDIRECT;
 };
 
 const base64url = (buf) => buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
