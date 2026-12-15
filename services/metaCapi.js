@@ -11,8 +11,11 @@
  * - Only the account holder's own details are sent, normalised and SHA-256 hashed
  *   (email, phone, name, state, country) plus Meta's fbp/fbc click ids and the user id.
  *   Never passwords, payment cards, or anything about the business's clients.
- * - Only users who signed up on the website (or before the app sent a source) are sent:
- *   the dataset is the website one; app users belong to the app dataset.
+ * - Website sign-ups are sent as website events. App sign-ups are sent too (the app has no
+ *   Meta tracking of its own) as action_source "other": Meta matches them to the person who
+ *   saw/clicked the ad by the hashed email/phone. Turn off with META_SEND_APP_EVENTS=false.
+ * - Click ids (fbc) saved before META_FBC_CLEAN_FROM were saved in a changed form (fixed
+ *   9 Dec 2026), so they are never re-sent; Meta flags changed click ids.
  * - event_id matches the browser Pixel's eventID, so Meta counts each event once.
  * - Paid conversions are sent as Subscribe (not Purchase), by the business's choice.
  */
@@ -40,8 +43,16 @@ const normPhone = (phone, country) => {
 
 const COUNTRY_CODES = { nigeria: 'ng', ghana: 'gh', kenya: 'ke', 'south africa': 'za', 'united kingdom': 'gb', 'united states': 'us', cameroon: 'cm', 'côte d\'ivoire': 'ci', 'cote d\'ivoire': 'ci', senegal: 'sn', benin: 'bj', togo: 'tg', rwanda: 'rw', uganda: 'ug', tanzania: 'tz' };
 
-/** Website users only (app sign-ups are tracked by the app dataset, not this one) */
+/** Signed up on the website (older accounts without a source count as website) */
 const isWebsiteUser = (user) => !user?.signupSource || user.signupSource === 'web';
+const sendAppEvents = () => String(process.env.META_SEND_APP_EVENTS ?? 'true').trim().toLowerCase() !== 'false';
+
+// Click ids saved before this were stored changed (lowercased/cut) by the old code
+const FBC_CLEAN_FROM = () => process.env.META_FBC_CLEAN_FROM || '2026-12-10T00:00:00.000Z';
+const savedFbcIsClean = (user) => {
+  const created = new Date(user?.createdAt || 0).getTime();
+  return created >= new Date(FBC_CLEAN_FROM()).getTime();
+};
 
 /** user_data for Meta from a FashionTally account (+ the current request when there is one) */
 const userData = (user = {}, req) => {
@@ -60,7 +71,8 @@ const userData = (user = {}, req) => {
   const id = String(user._id || user.uid || user.id || '');
   if (id) ud.external_id = [sha(id)];
   const fbp = req?.body?.fbp || user.metaFbp;
-  const fbc = req?.body?.fbc || user.metaFbc;
+  // Fresh from this request, or saved at sign-up (only if saved by the fixed code)
+  const fbc = req?.body?.fbc || (savedFbcIsClean(user) ? user.metaFbc : '');
   if (fbp) ud.fbp = String(fbp).slice(0, 200);
   // Send the click id exactly as received: Meta flags shortened or changed values
   if (fbc && String(fbc).length <= 2000) ud.fbc = String(fbc).trim();
@@ -80,12 +92,14 @@ const sendEvent = async ({ eventName, eventId, user, req, customData, eventTime,
   const code = String(testCode || TEST_CODE() || '').trim();
   try {
     if (!enabled()) return { sent: false, reason: 'no token' };
-    if (!isWebsiteUser(user)) return { sent: false, reason: 'app user' };
+    const fromWebsite = isWebsiteUser(user);
+    if (!fromWebsite && !sendAppEvents()) return { sent: false, reason: 'app user' };
     const event = {
       event_name: eventName,
       event_time: Math.floor((eventTime ? new Date(eventTime).getTime() : Date.now()) / 1000),
-      action_source: 'website',
-      event_source_url: `${SITE().replace(/\/$/, '')}${sourcePath}`,
+      // App sign-ups: no website page; Meta matches them by hashed email/phone
+      action_source: fromWebsite ? 'website' : 'other',
+      ...(fromWebsite ? { event_source_url: `${SITE().replace(/\/$/, '')}${sourcePath}` } : {}),
       user_data: userData(user, req),
       ...(eventId ? { event_id: String(eventId).slice(0, 200) } : {}),
       ...(customData ? { custom_data: customData } : {}),
@@ -102,7 +116,7 @@ const sendEvent = async ({ eventName, eventId, user, req, customData, eventTime,
       console.warn(`[meta-capi] ${eventName} rejected: ${out?.error?.message || res.status}`);
       return { sent: false, reason: out?.error?.message || `HTTP ${res.status}` };
     }
-    console.log(`[meta-capi] ${eventName} sent${code ? ' (test)' : ''} id=${eventId || '-'}`);
+    console.log(`[meta-capi] ${eventName} sent (${fromWebsite ? 'website' : 'app'})${code ? ' (test)' : ''} id=${eventId || '-'}`);
     return { sent: true, response: out };
   } catch (error) {
     console.warn(`[meta-capi] ${eventName} failed: ${error.message}`);
@@ -204,7 +218,7 @@ const onNewAccount = async (user, req) => {
       signupUserAgent: String(req?.headers?.['user-agent'] || '').slice(0, 500),
     };
     const fresh = { ...(user.toObject ? user.toObject() : user), ...set };
-    if (enabled() && isWebsiteUser(fresh)) {
+    if (enabled() && (isWebsiteUser(fresh) || sendAppEvents())) {
       set['metaSent.completeRegistration'] = now;
       set['metaSent.startTrial'] = now;
       trackSignup(fresh, req);

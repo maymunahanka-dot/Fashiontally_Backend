@@ -1,5 +1,6 @@
 /**
- * Admin → Meta Ads. Read-only numbers about web sign-ups that came from Meta ads.
+ * Admin → Meta Ads. Read-only numbers about web sign-ups that came from Meta ads,
+ * plus a breakdown of every new account (website / app / unknown) that adds up to All Users.
  *
  * "From an ad" = signed up on the website (signupSource 'web') with a Meta click id saved
  * (metaFbc, set from the ad click). Accounts from before tracking started, and app sign-ups,
@@ -89,12 +90,30 @@ function totals(list) {
   };
 }
 
+/**
+ * Every new account in the range, split by where it signed up, so the numbers add up
+ * to the same total as All Users:
+ *   total = web + app + unknown   (unknown = no source saved, e.g. before tracking started)
+ *   webFromAd = web sign-ups with a Meta click id; appSentToMeta = app sign-ups sent to Meta
+ */
+async function breakdown(range) {
+  const inRange = { createdAt: { $gte: range.from, $lte: range.to } };
+  const [total, web, webFromAd, app, appSentToMeta] = await Promise.all([
+    User.countDocuments(inRange),
+    User.countDocuments({ ...inRange, signupSource: 'web' }),
+    User.countDocuments({ ...inRange, signupSource: 'web', metaFbc: { $nin: ['', null] } }),
+    User.countDocuments({ ...inRange, signupSource: 'app' }),
+    User.countDocuments({ ...inRange, signupSource: 'app', 'metaSent.completeRegistration': { $exists: true } }),
+  ]);
+  return { total, web, webFromAd, app, appSentToMeta, unknown: Math.max(total - web - app, 0) };
+}
+
 // GET /api/admin/meta-ads/summary?from=&to=
 const getSummary = async (req, res) => {
   try {
     const range = readRange(req.query);
     if (!range) return res.status(400).json({ success: false, error: 'Invalid date range' });
-    const users = await loadUsers(range);
+    const [users, signupsBySource] = await Promise.all([loadUsers(range), breakdown(range)]);
     const ads = users.filter((u) => u.fromAd);
     const other = users.filter((u) => !u.fromAd);
     res.json({
@@ -104,6 +123,7 @@ const getSummary = async (req, res) => {
         all: totals(users),
         ads: totals(ads),
         other: totals(other),
+        breakdown: signupsBySource,
         trackingStart: process.env.META_EVENTS_START || '2026-12-03T00:00:00.000Z',
       },
     });
