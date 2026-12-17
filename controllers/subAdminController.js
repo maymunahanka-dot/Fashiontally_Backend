@@ -19,6 +19,7 @@ const { hashPassword } = require('../utils/passwordUtils');
 const { generateToken, tokenExpiry } = require('../utils/tokenUtils');
 const { sendTeamInviteEmail } = require('../services/emailService');
 const { notifyByEmail } = require('../services/notification.service');
+const { canAddTeamMember, teamLimitFor } = require('../services/teamLimit');
 
 const INVITE_EXPIRY_DAYS = 7;
 const admin = require('../firebase/firebase-admin');
@@ -36,6 +37,23 @@ const createSubAdmin = async (req, res) => {
     const ownerEmail      = req.effectiveEmail;
     // Support both 'phone' (new) and 'phoneNumber' (old app field name)
     const phoneValue      = phone || phoneNumber || '';
+
+    // Team members allowed by the owner's plan (checked here, so no app can get around it)
+    try {
+      const room = await canAddTeamMember(ownerEmail);
+      if (!room.ok) {
+        return res.status(403).json({
+          success: false,
+          code: 'TEAM_LIMIT',
+          limit: room.limit,
+          plan: room.plan,
+          error: room.error,
+        });
+      }
+    } catch (limitError) {
+      // Never block someone because the check itself failed
+      console.error('[subAdmin] team limit check failed:', limitError.message);
+    }
 
     // Check both SubAdmin and AuthUser for existing email
     console.log(`[subAdmin] Checking for existing records: ${normalizedEmail}`);
@@ -235,8 +253,12 @@ const editSubAdmin = async (req, res) => {
 const getSubAdmin = async (req, res) => {
   try {
     const ownerEmail = req.effectiveEmail;
-    const subAdmins  = await SubAdmin.find({ invitedBy: ownerEmail });
-    res.json({ success: true, data: subAdmins });
+    const [subAdmins, team] = await Promise.all([
+      SubAdmin.find({ invitedBy: ownerEmail }),
+      teamLimitFor(ownerEmail).catch(() => null),
+    ]);
+    // limit: team members the plan allows (null = no limit); the apps show "2 / 3"
+    res.json({ success: true, data: subAdmins, limit: team ? team.limit : undefined, plan: team?.plan });
   } catch (error) {
     console.error('❌ Error:', error);
     res.status(500).json({ success: false, error: error.message });

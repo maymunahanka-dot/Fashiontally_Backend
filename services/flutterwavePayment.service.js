@@ -194,6 +194,11 @@ const activateFromVerifiedTransaction = async (tx, options = {}) => {
     throw new Error('Payment was not successful');
   }
 
+  // AI credit packs are not plan payments (services/aiCredits.js adds those)
+  if (String(tx.tx_ref || '').startsWith('aicredits-')) {
+    throw new Error('This payment is for AI credits, not a plan');
+  }
+
   if (tx.currency && String(tx.currency).toUpperCase() !== 'NGN') {
     throw new Error(`Unexpected currency: ${tx.currency}`);
   }

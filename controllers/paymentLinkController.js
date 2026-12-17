@@ -24,9 +24,10 @@ const webBase = () =>
   String(process.env.FRONTEND_URL || process.env.WEB_APP_URL || 'https://www.fashiontally.com').replace(/\/+$/, '');
 
 /**
- * POST /api/pay-link/create  (logged-in app user)
+ * POST /api/pay-link/create  (logged-in app user)  body: { purpose?: 'plan' | 'ai-credits' }
  * Returns a link to the web pay page for the account that pays the bills
  * (a team member's link pays for the owner's account).
+ * purpose 'ai-credits' links to the AI credit packs page (/pay-credits) instead of the plans.
  */
 const createPaymentLink = async (req, res) => {
   try {
@@ -38,7 +39,8 @@ const createPaymentLink = async (req, res) => {
     const expiresAt = new Date(Date.now() + LINK_TTL_MS);
     await PaymentLink.create({ tokenHash: hashToken(token), email, expiresAt });
 
-    res.json({ success: true, data: { url: `${webBase()}/pay?t=${token}`, expiresAt } });
+    const page = req.body?.purpose === 'ai-credits' ? 'pay-credits' : 'pay';
+    res.json({ success: true, data: { url: `${webBase()}/${page}?t=${token}`, expiresAt } });
   } catch (error) {
     console.error('[pay-link] create failed:', error.message);
     res.status(500).json({ success: false, error: 'Could not create payment link' });
@@ -89,4 +91,28 @@ const getPaymentLink = async (req, res) => {
   }
 };
 
-module.exports = { createPaymentLink, getPaymentLink };
+/**
+ * Middleware for the web pages opened from the app: the link token stands in for a login,
+ * for the account the link was made for (the business owner). Used by the AI credits routes.
+ */
+const linkAsLogin = async (req, res, next) => {
+  try {
+    const link = await PaymentLink.findOne({ tokenHash: hashToken(req.params.token) });
+    if (!link || link.expiresAt.getTime() < Date.now()) {
+      return res.status(410).json({
+        success: false,
+        code: 'LINK_EXPIRED',
+        error: 'This link has expired. Go back to the app and tap "Buy credits" again.',
+      });
+    }
+    const email = String(link.email).toLowerCase();
+    req.user = { email };
+    req.effectiveEmail = email;
+    next();
+  } catch (error) {
+    console.error('[pay-link] link login failed:', error.message);
+    res.status(500).json({ success: false, error: 'Could not load payment link' });
+  }
+};
+
+module.exports = { createPaymentLink, getPaymentLink, linkAsLogin };

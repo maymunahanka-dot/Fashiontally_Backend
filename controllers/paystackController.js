@@ -7,6 +7,7 @@ const {
   isValidPaystackSignature,
 } = require('../services/paystackPayment.service');
 const { activateFromVerifiedTransaction } = require('../services/flutterwavePayment.service');
+const aiCredits = require('../services/aiCredits');
 
 // Public routes: replies never say whose payment it was.
 const pendingReply = (message) => ({
@@ -78,6 +79,13 @@ const paystackWebhook = async (req, res) => {
     // Always re-check with Paystack rather than trusting the webhook body.
     const data = await verifyPaystackTransaction(reference);
     const status = String(data.status || '').toLowerCase();
+    // AI credit pack (bought on the website): add the credits, not a plan
+    if (aiCredits.isCreditReference(reference)) {
+      if (status !== 'success') return;
+      const r = await aiCredits.applyPurchase(toCommonTransaction(data), { gateway: 'paystack' });
+      console.log('[paystack-webhook] AI credits', r.alreadyProcessed ? 'already added' : `+${r.credits}`, reference);
+      return;
+    }
     if (status === 'failed' || status === 'abandoned' || status === 'reversed') {
       const tx = toCommonTransaction(data);
       await notifyPaymentFailed({

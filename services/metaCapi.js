@@ -9,11 +9,13 @@
  * Rules:
  * - Does nothing when META_CAPI_TOKEN is empty. Never throws, never blocks the caller.
  * - Only the account holder's own details are sent, normalised and SHA-256 hashed
- *   (email, phone, name, state, country) plus Meta's fbp/fbc click ids and the user id.
+ *   (name, state, country) plus Meta's fbp/fbc click ids and the user id.
+ *   Email only for website sign-ups that came from a Meta ad (a click id was saved);
+ *   phone number never (business decision, Dec 2026).
  *   Never passwords, payment cards, or anything about the business's clients.
  * - Website sign-ups are sent as website events. App sign-ups are sent too (the app has no
- *   Meta tracking of its own) as action_source "other": Meta matches them to the person who
- *   saw/clicked the ad by the hashed email/phone. Turn off with META_SEND_APP_EVENTS=false.
+ *   Meta tracking of its own) as action_source "other": Meta matches them as best it can
+ *   from the hashed name, user id, IP and device. Turn off with META_SEND_APP_EVENTS=false.
  * - Click ids (fbc) saved before META_FBC_CLEAN_FROM were saved in a changed form (fixed
  *   9 Dec 2026), so they are never re-sent; Meta flags changed click ids.
  * - event_id matches the browser Pixel's eventID, so Meta counts each event once.
@@ -57,10 +59,10 @@ const savedFbcIsClean = (user) => {
 /** user_data for Meta from a FashionTally account (+ the current request when there is one) */
 const userData = (user = {}, req) => {
   const ud = {};
+  // Email: only website users who came from a Meta ad. Phone: never (business decision)
+  const cameFromAd = Boolean(String(req?.body?.fbc || user.metaFbc || '').trim());
   const email = clean(user.email);
-  if (email) ud.em = [sha(email)];
-  const phone = normPhone(user.phone || user.phoneNumber, user.country);
-  if (phone) ud.ph = [sha(phone)];
+  if (email && cameFromAd && isWebsiteUser(user)) ud.em = [sha(email)];
   const [fn, ...rest] = clean(user.name).split(/\s+/).filter(Boolean);
   if (fn) ud.fn = [sha(fn)];
   if (rest.length) ud.ln = [sha(rest[rest.length - 1])];

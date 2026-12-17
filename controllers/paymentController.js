@@ -8,6 +8,7 @@ const {
   getActivationStatus,
   notifyPaymentFailed,
 } = require('../services/flutterwavePayment.service');
+const aiCredits = require('../services/aiCredits');
 
 /** A payment lookup limited to the signed-in account (older records may differ in case). */
 const ownPayment = (req, id) => ({
@@ -202,6 +203,13 @@ const flutterwaveWebhook = async (req, res) => {
 
     try {
       const verified = await verifyFlutterwaveTransaction(data.id);
+      // AI credit pack (bought on the website): add the credits, not a plan
+      if (aiCredits.isCreditReference(verified.tx_ref)) {
+        if (String(verified.status || '').toLowerCase() !== 'successful') return;
+        const r = await aiCredits.applyPurchase(verified, { gateway: 'flutterwave' });
+        console.log('[flutterwave-webhook] AI credits', r.alreadyProcessed ? 'already added' : `+${r.credits}`, data.id);
+        return;
+      }
       if (String(verified.status || '').toLowerCase() === 'failed') {
         await notifyPaymentFailed({
           email:         verified.customer?.email,

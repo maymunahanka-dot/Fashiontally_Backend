@@ -2,6 +2,8 @@ const paths2 = require('./swaggerPaths2');
 const paths3 = require('./swaggerPaths3');
 const paths4 = require('./swaggerPaths4');
 const paths5 = require('./swaggerPaths5');
+const { paths6, metaSignupFields, metaReply } = require('./swaggerPaths6');
+const paths7 = require('./swaggerPaths7');
 
 const paths = {
   '/api/auth/signup': {
@@ -24,13 +26,23 @@ const paths = {
                 businessName: { type: 'string', example: 'Jane Designs' },
                 category:     { type: 'string', example: 'Fashion Designer' },
                 logo:         { type: 'string', format: 'binary' },
+                logoUrl:      { type: 'string', description: 'Logo already uploaded (instead of the logo file)' },
+                state:        { type: 'string', example: 'Lagos' },
+                language:     { type: 'string', enum: ['en', 'fr'], description: 'Defaults from the country' },
+                emailVerificationToken: { type: 'string', description: 'verificationToken from POST /api/auth/verify-email-otp' },
+                referralCode: { type: 'string', description: 'Refer & Earn code of the person who invited them' },
+                deviceId:     { type: 'string', description: 'Device id, for referral abuse checks' },
+                ...metaSignupFields,
               },
             },
           },
         },
       },
       responses: {
-        201: { description: 'User created successfully' },
+        201: {
+          description: 'User created successfully',
+          content: { 'application/json': { schema: { type: 'object', properties: { success: { type: 'boolean' }, message: { type: 'string' }, user: { type: 'object' }, meta: metaReply } } } },
+        },
         400: { description: 'Validation error or email already in use' },
         500: { description: 'Server error' },
       },
@@ -86,17 +98,28 @@ const paths = {
           'application/json': {
             schema: {
               type: 'object',
-              required: ['idToken'],
+              description: 'Send either credential (Google ID token) or accessToken with the profile fields.',
               properties: {
-                idToken: { type: 'string', example: 'firebase-google-id-token' },
+                credential:   { type: 'string', description: 'Google ID token from Google sign-in on the website' },
+                accessToken:  { type: 'string', description: 'Google access token (with email, name, picture, sub)' },
+                email:        { type: 'string' },
+                name:         { type: 'string' },
+                picture:      { type: 'string' },
+                sub:          { type: 'string', description: 'Google user id' },
+                referralCode: { type: 'string', description: 'Refer & Earn code (new accounts only)' },
+                deviceId:     { type: 'string' },
+                ...metaSignupFields,
               },
             },
           },
         },
       },
       responses: {
-        200: { description: 'Google sign-in successful — returns JWT token, user object, and isNewUser flag' },
-        400: { description: 'idToken is required' },
+        200: {
+          description: 'Google sign-in successful — returns JWT token, user object, isNewUser flag and meta (new accounts only)',
+          content: { 'application/json': { schema: { type: 'object', properties: { token: { type: 'string' }, isNewUser: { type: 'boolean' }, user: { type: 'object' }, meta: metaReply } } } },
+        },
+        400: { description: 'Missing Google token' },
         401: { description: 'Invalid or expired Google token' },
         500: { description: 'Server error' },
       },
@@ -903,7 +926,7 @@ const swaggerSpec = {
     },
   },
   security: [{ bearerAuth: [] }],
-  paths: { ...paths, ...paths2, ...paths3, ...paths4, ...paths5 },
+  paths: { ...paths, ...paths2, ...paths3, ...paths4, ...paths5, ...paths6, ...paths7 },
 };
 
 module.exports = swaggerSpec;

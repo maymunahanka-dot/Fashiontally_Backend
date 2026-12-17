@@ -2,52 +2,50 @@
  * AI assistant (version 1, read-only) — chat endpoints for web and mobile.
  *
  *   POST /api/ai/chat        { message, chatId? }  → { chatId, reply, newChat, carriedOver, usage }
- *   GET  /api/ai/chat                               → the open chat's messages + today's usage
+ *   GET  /api/ai/chat                               → the open chat's messages + the credits
  *   POST /api/ai/chat/new                           → closes the open chat (user tapped "New chat")
- *   GET  /api/ai/usage                              → today's used / limit
+ *   GET  /api/ai/usage                              → the business's AI credits
+ *   GET  /api/ai/credits                            → credits + the packs that can be bought
+ *   POST /api/ai/credits/verify                     → add a pack after paying on the website
  *   GET  /api/admin/ai-usage?days=30                → admin: cost and use per day and per user
  *
- * Daily message limits per person (env, optional):
- *   AI_DAILY_LIMIT_PAID (30), AI_DAILY_LIMIT_TRIAL (10), AI_DAILY_LIMIT_FREE (3)
+ * Each message costs 1 AI credit (see services/aiCredits.js): monthly credits from the
+ * plan (Starter 100, Growth 300, Professional 500), then bought packs.
  */
 const crypto = require('crypto');
 const AiChat = require('../models/AiChat');
 const AiUsage = require('../models/AiUsage');
+const AiCredits = require('../models/AiCredits');
+const AiCreditPurchase = require('../models/AiCreditPurchase');
 const User = require('../models/User');
 const SubAdmin = require('../models/SubAdmin');
 const SystemSetting = require('../models/SystemSetting');
-const { subscriptionSummary } = require('../services/subscriptionSummary');
 const ai = require('../services/ai/assistant');
 const openrouter = require('../services/ai/openrouter');
+const credits = require('../services/aiCredits');
 
 const MAX_MESSAGE_CHARS = 1000;
-const LIMITS = {
-  paid: Number(process.env.AI_DAILY_LIMIT_PAID) || 30,
-  trial: Number(process.env.AI_DAILY_LIMIT_TRIAL) || 10,
-  free: Number(process.env.AI_DAILY_LIMIT_FREE) || 3,
-};
 
 const today = () => new Date().toISOString().slice(0, 10);
 const newId = () => `ai_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
 const actorOf = (req) => String(req.user?.email || '').toLowerCase();
 const ownerOf = (req) => String(req.effectiveEmail || req.user?.email || '').toLowerCase();
+const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, (c) => `\\${c}`);
 
-/** Limit comes from the business owner's plan (team members share it). */
-async function dailyLimit(ownerEmail) {
+/** The business owner's account and the subscription switch (credits come from the owner's plan). */
+async function ownerAndSetting(ownerEmail) {
   const [setting, user] = await Promise.all([
     SystemSetting.findOne({ id: 'subscription' }).lean(),
-    User.findOne({ email: ownerEmail }).lean(),
+    // Some accounts were saved with capital letters in the email
+    User.findOne({ email: new RegExp(`^${escapeRegex(ownerEmail)}$`, 'i') }).lean(),
   ]);
-  if (setting && setting.subscriptionsEnabled === false) return { limit: LIMITS.paid, user };
-  const status = user ? subscriptionSummary(user).status : 'expired';
-  const limit = status === 'active' ? LIMITS.paid : status === 'trial' ? LIMITS.trial : LIMITS.free;
-  return { limit, user };
+  return { setting, user };
 }
 
-async function usageToday(actorEmail, limit) {
-  const row = await AiUsage.findOne({ actorEmail, day: today() }).lean();
-  const used = row?.messages || 0;
-  return { used, limit, remaining: Math.max(limit - used, 0), canReset: usageResetAllowed() };
+/** The business's AI credits, in the "usage" shape the web and app read (used / limit / remaining). */
+async function creditUsage(ownerEmail, owner) {
+  const { setting, user } = owner || (await ownerAndSetting(ownerEmail));
+  return { ...(await credits.balance(ownerEmail, user, setting)), canReset: usageResetAllowed() };
 }
 
 /** Who is asking: the owner sees everything, a team member only what they're allowed to. */
@@ -73,26 +71,20 @@ const postChat = async (req, res) => {
     return res.status(503).json({ success: false, error: 'The assistant is not available right now', code: 'AI_NOT_SET_UP' });
   }
 
-  let reserved = false;
+  let spent = null;
   const day = today();
   try {
-    const { limit, user } = await dailyLimit(ownerEmail);
+    const owner = await ownerAndSetting(ownerEmail);
+    const { user } = owner;
 
-    // Reserve one message first (atomic), so parallel requests can't pass the limit
-    const row = await AiUsage.findOneAndUpdate(
-      { actorEmail, day },
-      { $inc: { messages: 1 }, $setOnInsert: { userEmail: ownerEmail } },
-      { upsert: true, new: true }
-    );
-    reserved = true;
-    if (row.messages > limit) {
-      await AiUsage.updateOne({ actorEmail, day }, { $inc: { messages: -1 } });
-      reserved = false;
-      return res.status(429).json({
+    // Take 1 credit first (atomic), so parallel messages can't spend more than there is
+    spent = await credits.spendOne(ownerEmail, owner.user, owner.setting);
+    if (!spent) {
+      return res.status(402).json({
         success: false,
-        code: 'AI_DAILY_LIMIT',
-        error: "You've reached today's assistant limit. It resets tomorrow.",
-        usage: { used: limit, limit, remaining: 0, canReset: usageResetAllowed() },
+        code: 'AI_NO_CREDITS',
+        error: "You've used all your AI credits. Buy more credits to keep going.",
+        usage: await creditUsage(ownerEmail, owner),
       });
     }
 
@@ -130,15 +122,19 @@ const postChat = async (req, res) => {
     chat.cost += extra.cost;
     await chat.save();
 
+    // Per person per day: for the admin cost view
     await AiUsage.updateOne(
       { actorEmail, day },
       {
+        $setOnInsert: { userEmail: ownerEmail },
         $inc: {
+          messages: 1,
           tokensIn: usage.tokensIn + extra.tokensIn,
           tokensOut: usage.tokensOut + extra.tokensOut,
           cost: usage.cost + extra.cost,
         },
-      }
+      },
+      { upsert: true }
     );
 
     res.json({
@@ -149,12 +145,12 @@ const postChat = async (req, res) => {
         actions, // draft creates/edits for the person to confirm
         newChat,
         carriedOver: newChat ? carriedOver : '',
-        usage: { used: row.messages, limit, remaining: Math.max(limit - row.messages, 0), canReset: usageResetAllowed() },
+        usage: await creditUsage(ownerEmail, owner),
       },
     });
   } catch (error) {
-    // Failed answers don't count against the daily limit
-    if (reserved) await AiUsage.updateOne({ actorEmail, day }, { $inc: { messages: -1 } }).catch(() => {});
+    // Failed answers don't cost a credit
+    if (spent) await credits.refundOne(ownerEmail, spent).catch(() => {});
     console.error('[ai] chat failed:', error.message);
     const status = error.status === 503 ? 503 : error.status === 429 ? 429 : 502;
     res.status(status).json({
@@ -169,7 +165,6 @@ const postChat = async (req, res) => {
 const getChat = async (req, res) => {
   try {
     const actorEmail = actorOf(req);
-    const { limit } = await dailyLimit(ownerOf(req));
     const chat = await openChat(actorEmail).lean();
     res.json({
       success: true,
@@ -177,7 +172,7 @@ const getChat = async (req, res) => {
         chatId: chat?.id || null,
         messages: (chat?.messages || []).slice(-20),
         enabled: openrouter.enabled(),
-        usage: await usageToday(actorEmail, limit),
+        usage: await creditUsage(ownerOf(req)),
       },
     });
   } catch (error) {
@@ -231,33 +226,162 @@ const postActionResult = async (req, res) => {
 // GET /api/ai/usage
 const getUsage = async (req, res) => {
   try {
-    const { limit } = await dailyLimit(ownerOf(req));
-    res.json({ success: true, data: await usageToday(actorOf(req), limit) });
+    res.json({ success: true, data: await creditUsage(ownerOf(req)) });
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });
   }
 };
 
+// GET /api/ai/credits — the business's credits and the packs it can buy
+const getCredits = async (req, res) => {
+  try {
+    await credits.loadSettings();
+    res.json({
+      success: true,
+      data: {
+        usage: await creditUsage(ownerOf(req)),
+        planCredits: credits.PLAN_CREDITS,
+        trialCredits: credits.TRIAL_CREDITS,
+        packs: Object.values(credits.PACKS),
+      },
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+};
+
+// POST /api/ai/credits/verify  { gateway: 'paystack'|'flutterwave', reference, transactionId? }
+// Called by the website after the pack checkout. The server checks the payment with the
+// gateway itself; nothing the browser says about the amount is trusted. The webhooks
+// add the credits too, if the person closes the page before this runs.
+const PENDING = ['ongoing', 'pending', 'processing', 'queued'];
+const postVerifyCredits = async (req, res) => {
+  const gateway = req.body?.gateway === 'paystack' ? 'paystack' : 'flutterwave';
+  const reference = String(req.body?.reference || '').trim();
+  const transactionId = String(req.body?.transactionId || '').trim();
+  if (!credits.isCreditReference(reference)) return res.status(400).json({ success: false, error: 'reference is required' });
+  try {
+    let tx;
+    if (gateway === 'paystack') {
+      const paystack = require('../services/paystackPayment.service');
+      if (!paystack.hasPaystackSecret()) {
+        return res.status(503).json({ success: false, error: 'Paystack payments are not available right now.' });
+      }
+      const data = await paystack.verifyPaystackTransaction(reference);
+      if (PENDING.includes(String(data.status || '').toLowerCase())) {
+        return res.json({ success: true, data: { pending: true, usage: await creditUsage(ownerOf(req)) } });
+      }
+      tx = paystack.toCommonTransaction(data);
+    } else {
+      if (!transactionId) return res.status(400).json({ success: false, error: 'transactionId is required' });
+      const flw = require('../services/flutterwavePayment.service');
+      tx = await flw.verifyFlutterwaveTransaction(transactionId);
+      if (String(tx.tx_ref || '') !== reference) throw new Error('Transaction reference mismatch');
+    }
+    const result = await credits.applyPurchase(tx, { gateway, expectedOwner: ownerOf(req) });
+    res.json({
+      success: true,
+      data: { pending: false, added: result.credits, alreadyProcessed: result.alreadyProcessed, usage: await creditUsage(ownerOf(req)) },
+    });
+  } catch (error) {
+    console.warn('[ai-credits] verify failed:', error.message);
+    const known = /not successful|below the pack price|another account|Unknown credit pack|reference mismatch|Unexpected currency/i.test(error.message);
+    res.status(known ? 400 : 502).json({
+      success: false,
+      error: known
+        ? "This payment couldn't be added as AI credits. If you were charged, please contact support."
+        : "We couldn't confirm your payment yet. If you were charged, your credits will be added in a few minutes.",
+    });
+  }
+};
+
 // POST /api/ai/usage/reset — TESTING ONLY. Works only when AI_ALLOW_USAGE_RESET=true
-// (never set it on the live server). Sets today's message count back to 0 for this
-// person; tokens and cost stay recorded.
+// (never set it on the live server). Gives the business its month's plan credits back;
+// tokens and cost stay recorded.
 const usageResetAllowed = () => String(process.env.AI_ALLOW_USAGE_RESET || '').toLowerCase() === 'true';
 
 const postResetUsage = async (req, res) => {
   if (!usageResetAllowed()) return res.status(403).json({ success: false, error: 'Usage reset is turned off.' });
   try {
-    const actorEmail = actorOf(req);
-    await AiUsage.updateOne({ actorEmail, day: today() }, { $set: { messages: 0 } });
-    const { limit } = await dailyLimit(ownerOf(req));
-    res.json({ success: true, data: await usageToday(actorEmail, limit) });
+    await AiCredits.updateOne({ ownerEmail: ownerOf(req) }, { $set: { used: 0 } });
+    res.json({ success: true, data: await creditUsage(ownerOf(req)) });
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });
   }
 };
 
+/** Credit packs sold since a day (YYYY-MM-DD): how many, credits and Naira. */
+async function creditSales(from) {
+  const rows = await AiCreditPurchase.find({ createdAt: { $gte: from } }).select('credits amount').lean();
+  return {
+    packs: rows.length,
+    credits: rows.reduce((t, r) => t + (r.credits || 0), 0),
+    naira: rows.reduce((t, r) => t + (r.amount || 0), 0),
+  };
+}
+
+/** Owner accounts (and the subscription switch) for many emails at once. Read-only. */
+async function ownersByEmail(emails) {
+  const list = [...new Set(emails.filter(Boolean).map((e) => String(e).toLowerCase()))];
+  const [setting, users] = await Promise.all([
+    SystemSetting.findOne({ id: 'subscription' }).lean(),
+    list.length
+      ? User.find({ email: { $in: list.map((e) => new RegExp(`^${escapeRegex(e)}$`, 'i')) } })
+          .select('email name businessName subscriptionType planType payment_amount billingCycle isSubscribed subscriptionStartDate subscriptionEndDate trialStartDate payment_date')
+          .lean()
+      : [],
+  ]);
+  const map = new Map(users.map((u) => [String(u.email).toLowerCase(), u]));
+  return { setting, map };
+}
+
+/** Adds the business, its plan and the credits left to each top user. */
+async function withCredits(top, rows) {
+  const ownerOfActor = new Map(rows.map((r) => [r.actorEmail, (r.userEmail || r.actorEmail).toLowerCase()]));
+  const owners = top.map((t) => ownerOfActor.get(t.actorEmail) || t.actorEmail);
+  const [{ setting, map }, creditRows] = await Promise.all([
+    ownersByEmail(owners),
+    AiCredits.find({ ownerEmail: { $in: owners } }).lean(),
+  ]);
+  const rowOf = new Map(creditRows.map((r) => [r.ownerEmail, r]));
+  return top.map((t, i) => {
+    const owner = owners[i];
+    const u = map.get(owner);
+    const bal = credits.peekBalance(rowOf.get(owner), u, setting);
+    return {
+      ...t,
+      ownerEmail: owner,
+      business: u?.businessName || u?.name || '',
+      plan: bal.plan,
+      status: bal.status,
+      remaining: bal.remaining,
+      planCredits: bal.planCredits,
+      bought: bal.bought,
+    };
+  });
+}
+
+/** Right now: businesses with a credits row, how many ran out, bought credits not used yet. */
+async function creditsNow() {
+  const creditRows = await AiCredits.find({}).lean();
+  const { setting, map } = await ownersByEmail(creditRows.map((r) => r.ownerEmail));
+  const ranOut = [];
+  let unusedBought = 0;
+  for (const r of creditRows) {
+    const bal = credits.peekBalance(r, map.get(r.ownerEmail), setting);
+    unusedBought += bal.bought;
+    if (bal.remaining === 0 && (r.used > 0 || r.totalBought > 0)) {
+      const u = map.get(r.ownerEmail);
+      ranOut.push({ ownerEmail: r.ownerEmail, business: u?.businessName || u?.name || '', plan: bal.plan, status: bal.status, resetsAt: bal.planCredits ? bal.resetsAt : null });
+    }
+  }
+  return { businesses: creditRows.length, ranOut: ranOut.length, ranOutList: ranOut.slice(0, 50), unusedBought };
+}
+
 // GET /api/admin/ai-usage?days=30
 const getAdminUsage = async (req, res) => {
   try {
+    await credits.loadSettings(true);
     const days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 1), 365);
     const from = new Date(Date.now() - (days - 1) * 86400000).toISOString().slice(0, 10);
     const rows = await AiUsage.find({ day: { $gte: from } }).lean();
@@ -286,11 +410,19 @@ const getAdminUsage = async (req, res) => {
       data: {
         enabled: openrouter.enabled(),
         model: openrouter.model(),
-        limits: LIMITS,
+        credits: { plans: credits.PLAN_CREDITS, trial: credits.TRIAL_CREDITS, packs: Object.values(credits.PACKS) },
+        creditSales: await creditSales(from),
+        usdToNgn: Number(process.env.AI_USD_TO_NGN) || 1600,
         from,
         totals: { ...sum(rows), people: new Set(rows.map((r) => r.actorEmail)).size },
         perDay: group('day').sort((a, b) => a.day.localeCompare(b.day)),
-        topUsers: group('actorEmail').sort((a, b) => b.messages - a.messages).slice(0, 20),
+        topUsers: await withCredits(group('actorEmail').sort((a, b) => b.messages - a.messages).slice(0, 20), rows),
+        purchases: await AiCreditPurchase.find({ createdAt: { $gte: from } })
+          .sort({ createdAt: -1 })
+          .limit(100)
+          .select('reference gateway ownerEmail payerEmail pack credits amount currency paidAt createdAt')
+          .lean(),
+        creditsNow: await creditsNow(),
       },
     });
   } catch (error) {
@@ -299,4 +431,39 @@ const getAdminUsage = async (req, res) => {
   }
 };
 
-module.exports = { postChat, getChat, postNewChat, postActionResult, getUsage, postResetUsage, usageResetAllowed, getAdminUsage };
+// GET /api/ai/plan-credits — public: monthly AI credits per plan, for the pricing cards
+const getPlanCredits = async (req, res) => {
+  try {
+    await credits.loadSettings();
+    const now = credits.currentSettings();
+    res.set('Cache-Control', 'public, max-age=60');
+    res.json({ success: true, data: { plans: { STARTER: now.STARTER, GROWTH: now.GROWTH, PROFESSIONAL: now.PROFESSIONAL }, trial: now.TRIAL } });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+};
+
+// PUT /api/admin/ai-usage/credits — admin sets the monthly credits per plan
+const putAdminCredits = async (req, res) => {
+  try {
+    const saved = await credits.saveSettings(req.body, req.admin?.email || req.user?.email || 'admin');
+    res.json({ success: true, data: { plans: { STARTER: saved.STARTER, GROWTH: saved.GROWTH, PROFESSIONAL: saved.PROFESSIONAL }, trial: saved.TRIAL } });
+  } catch (error) {
+    res.status(error.status || 500).json({ success: false, error: error.message });
+  }
+};
+
+module.exports = {
+  getPlanCredits,
+  putAdminCredits,
+  postChat,
+  getChat,
+  postNewChat,
+  postActionResult,
+  getUsage,
+  getCredits,
+  postVerifyCredits,
+  postResetUsage,
+  usageResetAllowed,
+  getAdminUsage,
+};

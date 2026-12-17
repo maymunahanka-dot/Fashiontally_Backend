@@ -5,11 +5,11 @@ const inventoryPaths = {
   '/api/inventory/create': {
     post: {
       summary: 'Create inventory item', tags: ['Inventory'], security: [{ bearerAuth: [] }],
-      requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['name', 'sku', 'category', 'supplierName', 'quantity', 'unit', 'price'], properties: { name: { type: 'string', example: 'Ankara Fabric' }, sku: { type: 'string', example: 'ANK001' }, category: { type: 'string', example: 'Fabric' }, subcategory: { type: 'string' }, supplierName: { type: 'string', example: 'Lagos Textiles' }, quantity: { type: 'number', example: 10 }, unit: { type: 'string', example: 'yards' }, price: { type: 'number', example: 2500 }, reorderPoint: { type: 'number', example: 3 }, color: { type: 'string' }, description: { type: 'string' } } } } } },
-      responses: { 201: { description: 'Created' }, 401: { description: 'No token' } },
+      requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['name', 'sku', 'category', 'supplierName', 'quantity', 'unit', 'price'], properties: { name: { type: 'string', example: 'Ankara Fabric' }, sku: { type: 'string', example: 'ANK001' }, barcode: { type: 'string', example: 'FT-ANK-0001', description: 'QR code / barcode value used by Smart Scan. Must be unique in the business (409 CODE_TAKEN if not).' }, category: { type: 'string', example: 'Fabric' }, subcategory: { type: 'string' }, supplierName: { type: 'string', example: 'Lagos Textiles' }, quantity: { type: 'number', example: 10 }, unit: { type: 'string', example: 'yards' }, price: { type: 'number', example: 2500 }, reorderPoint: { type: 'number', example: 3 }, color: { type: 'string' }, description: { type: 'string' } } } } } },
+      responses: { 201: { description: 'Created' }, 401: { description: 'No token' }, 409: { description: 'Barcode already used by another item' } },
     },
   },
-  '/api/inventory/edit/{id}': { put: { summary: 'Edit inventory item', tags: ['Inventory'], security: [{ bearerAuth: [] }], parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }], requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', properties: { quantity: { type: 'number' }, price: { type: 'number' }, status: { type: 'string' } } } } } }, responses: { 200: { description: 'Updated' }, 404: { description: 'Not found' } } } },
+  '/api/inventory/edit/{id}': { put: { summary: 'Edit inventory item', description: 'Smart Scan "Record sale" uses this to lower the quantity.', tags: ['Inventory'], security: [{ bearerAuth: [] }], parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }], requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', properties: { quantity: { type: 'number' }, price: { type: 'number' }, status: { type: 'string' }, barcode: { type: 'string', example: 'FT-ANK-0001', description: 'QR code / barcode value used by Smart Scan. Must be unique in the business (409 CODE_TAKEN if not).' } } } } } }, responses: { 200: { description: 'Updated' }, 404: { description: 'Not found' }, 409: { description: 'Barcode already used by another item' } } } },
   '/api/inventory/delete/{id}': { delete: { summary: 'Delete inventory item', tags: ['Inventory'], security: [{ bearerAuth: [] }], parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }], responses: { 200: { description: 'Deleted' }, 404: { description: 'Not found' } } } },
 };
 
@@ -124,14 +124,6 @@ const loyaltyMemberPaths = {
 const paymentPaths = {
   '/api/payment/list': { get: { summary: 'Get all payments for authenticated user', tags: ['Payment'], security: [{ bearerAuth: [] }], responses: { 200: { description: 'Array of payment records sorted by createdAt desc' }, 401: { description: 'No token' } } } },
   '/api/payment/get/{id}': { get: { summary: 'Get payment by ID', tags: ['Payment'], security: [{ bearerAuth: [] }], parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }], responses: { 200: { description: 'Payment object' }, 404: { description: 'Not found' } } } },
-  '/api/payment/create': {
-    post: {
-      summary: 'Record a subscription payment', tags: ['Payment'], security: [{ bearerAuth: [] }],
-      description: 'Called automatically by the subscription callback after successful Flutterwave payment.',
-      requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', properties: { plantype: { type: 'string', example: 'GROWTH' }, planPrice: { type: 'number', example: 15000 }, status: { type: 'string', example: 'successful' }, gateway: { type: 'string', example: 'flutterwave' }, transactionId: { type: 'string', example: 'tx_ref_value' }, providerTransactionId: { type: 'string', example: '12345678' }, paidAt: { type: 'string', example: '2025-08-01T10:00:00.000Z' } } } } } },
-      responses: { 201: { description: 'Payment record created' }, 401: { description: 'No token' } },
-    },
-  },
   '/api/payment/delete/{id}': { delete: { summary: 'Delete payment record', tags: ['Payment'], security: [{ bearerAuth: [] }], parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }], responses: { 200: { description: 'Deleted' }, 404: { description: 'Not found' } } } },
 };
 
