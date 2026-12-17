@@ -9,8 +9,13 @@
  *   POST /api/ai/credits/verify                     → add a pack after paying on the website
  *   GET  /api/admin/ai-usage?days=30                → admin: cost and use per day and per user
  *
- * Each message costs 1 AI credit (see services/aiCredits.js): monthly credits from the
- * plan (Starter 100, Growth 300, Professional 500), then bought packs.
+ * Two ways of counting messages, picked per request:
+ *   • Credits (new apps and the website send ?billing=credits): each message costs 1 AI
+ *     credit (services/aiCredits.js): monthly plan credits, then bought packs.
+ *   • Daily limit (older phone apps, which don't send it): the old system, unchanged.
+ *     Per person per day: AI_DAILY_LIMIT_PAID (30), AI_DAILY_LIMIT_TRIAL (10),
+ *     AI_DAILY_LIMIT_FREE (3). Starts again every day.
+ * Once every phone has the new app, the daily limit can be removed.
  */
 const crypto = require('crypto');
 const AiChat = require('../models/AiChat');
@@ -23,8 +28,18 @@ const SystemSetting = require('../models/SystemSetting');
 const ai = require('../services/ai/assistant');
 const openrouter = require('../services/ai/openrouter');
 const credits = require('../services/aiCredits');
+const { subscriptionSummary } = require('../services/subscriptionSummary');
 
 const MAX_MESSAGE_CHARS = 1000;
+
+// ── Daily limit: the old system, kept for phone apps that don't know about credits ──
+const DAILY_LIMITS = {
+  paid: Number(process.env.AI_DAILY_LIMIT_PAID) || 30,
+  trial: Number(process.env.AI_DAILY_LIMIT_TRIAL) || 10,
+  free: Number(process.env.AI_DAILY_LIMIT_FREE) || 3,
+};
+/** New apps and the website ask for credits; anything else gets the daily limit. */
+const usesCredits = (req) => String(req.query?.billing || req.body?.billing || '').toLowerCase() === 'credits';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const newId = () => `ai_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
@@ -46,6 +61,26 @@ async function ownerAndSetting(ownerEmail) {
 async function creditUsage(ownerEmail, owner) {
   const { setting, user } = owner || (await ownerAndSetting(ownerEmail));
   return { ...(await credits.balance(ownerEmail, user, setting)), canReset: usageResetAllowed() };
+}
+
+/** Daily limit from the business owner's plan (team members each get it). Same rules as before credits. */
+function dailyLimitFor({ setting, user }) {
+  if (setting && setting.subscriptionsEnabled === false) return DAILY_LIMITS.paid;
+  const status = user ? subscriptionSummary(user).status : 'expired';
+  return status === 'active' ? DAILY_LIMITS.paid : status === 'trial' ? DAILY_LIMITS.trial : DAILY_LIMITS.free;
+}
+
+/** Today's messages for one person, in the old "usage" shape. */
+async function usageToday(actorEmail, limit) {
+  const row = await AiUsage.findOne({ actorEmail, day: today() }).lean();
+  const used = row?.messages || 0;
+  return { used, limit, remaining: Math.max(limit - used, 0), canReset: usageResetAllowed() };
+}
+
+/** The usage this request should see: credits, or today's count for older apps. */
+async function usageFor(req, owner) {
+  if (usesCredits(req)) return creditUsage(ownerOf(req), owner);
+  return usageToday(actorOf(req), dailyLimitFor(owner || (await ownerAndSetting(ownerOf(req)))));
 }
 
 /** Who is asking: the owner sees everything, a team member only what they're allowed to. */
@@ -72,14 +107,38 @@ const postChat = async (req, res) => {
   }
 
   let spent = null;
+  let reserved = false; // daily limit: a message counted for today
+  const daily = !usesCredits(req);
   const day = today();
   try {
     const owner = await ownerAndSetting(ownerEmail);
     const { user } = owner;
 
-    // Take 1 credit first (atomic), so parallel messages can't spend more than there is
-    spent = await credits.spendOne(ownerEmail, owner.user, owner.setting);
-    if (!spent) {
+    if (daily) {
+      // Older phone apps: the daily limit. Count the message first (atomic), so parallel
+      // requests can't pass the limit.
+      const limit = dailyLimitFor(owner);
+      const row = await AiUsage.findOneAndUpdate(
+        { actorEmail, day },
+        { $inc: { messages: 1 }, $setOnInsert: { userEmail: ownerEmail } },
+        { upsert: true, new: true }
+      );
+      reserved = true;
+      if (row.messages > limit) {
+        await AiUsage.updateOne({ actorEmail, day }, { $inc: { messages: -1 } });
+        reserved = false;
+        return res.status(429).json({
+          success: false,
+          code: 'AI_DAILY_LIMIT',
+          error: "You've reached today's assistant limit. It resets tomorrow.",
+          usage: { used: limit, limit, remaining: 0, canReset: usageResetAllowed() },
+        });
+      }
+    } else {
+      // Take 1 credit first (atomic), so parallel messages can't spend more than there is
+      spent = await credits.spendOne(ownerEmail, owner.user, owner.setting);
+    }
+    if (!daily && !spent) {
       return res.status(402).json({
         success: false,
         code: 'AI_NO_CREDITS',
@@ -128,7 +187,7 @@ const postChat = async (req, res) => {
       {
         $setOnInsert: { userEmail: ownerEmail },
         $inc: {
-          messages: 1,
+          messages: daily ? 0 : 1, // the daily limit counted it already
           tokensIn: usage.tokensIn + extra.tokensIn,
           tokensOut: usage.tokensOut + extra.tokensOut,
           cost: usage.cost + extra.cost,
@@ -145,12 +204,13 @@ const postChat = async (req, res) => {
         actions, // draft creates/edits for the person to confirm
         newChat,
         carriedOver: newChat ? carriedOver : '',
-        usage: await creditUsage(ownerEmail, owner),
+        usage: await usageFor(req, owner),
       },
     });
   } catch (error) {
     // Failed answers don't cost a credit
     if (spent) await credits.refundOne(ownerEmail, spent).catch(() => {});
+    if (reserved) await AiUsage.updateOne({ actorEmail, day }, { $inc: { messages: -1 } }).catch(() => {});
     console.error('[ai] chat failed:', error.message);
     const status = error.status === 503 ? 503 : error.status === 429 ? 429 : 502;
     res.status(status).json({
@@ -172,7 +232,7 @@ const getChat = async (req, res) => {
         chatId: chat?.id || null,
         messages: (chat?.messages || []).slice(-20),
         enabled: openrouter.enabled(),
-        usage: await creditUsage(ownerOf(req)),
+        usage: await usageFor(req),
       },
     });
   } catch (error) {
@@ -226,7 +286,7 @@ const postActionResult = async (req, res) => {
 // GET /api/ai/usage
 const getUsage = async (req, res) => {
   try {
-    res.json({ success: true, data: await creditUsage(ownerOf(req)) });
+    res.json({ success: true, data: await usageFor(req) });
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });
   }
@@ -303,8 +363,9 @@ const usageResetAllowed = () => String(process.env.AI_ALLOW_USAGE_RESET || '').t
 const postResetUsage = async (req, res) => {
   if (!usageResetAllowed()) return res.status(403).json({ success: false, error: 'Usage reset is turned off.' });
   try {
-    await AiCredits.updateOne({ ownerEmail: ownerOf(req) }, { $set: { used: 0 } });
-    res.json({ success: true, data: await creditUsage(ownerOf(req)) });
+    if (usesCredits(req)) await AiCredits.updateOne({ ownerEmail: ownerOf(req) }, { $set: { used: 0 } });
+    else await AiUsage.updateOne({ actorEmail: actorOf(req), day: today() }, { $set: { messages: 0 } });
+    res.json({ success: true, data: await usageFor(req) });
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });
   }
