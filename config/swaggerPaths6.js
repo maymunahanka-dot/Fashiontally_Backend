@@ -362,9 +362,6 @@ const paths6 = {
   '/api/ai/usage': {
     get: { summary: 'AI credits left for this business (same as usage in /api/ai/credits)', tags: ['AI Assistant'], security: bearer, responses: { 200: { description: 'Usage numbers' }, 500: { description: 'Server error' } } },
   },
-  '/api/ai/usage/reset': {
-    post: { summary: 'Give back this month\'s plan credits (testing only)', tags: ['AI Assistant'], security: bearer, description: 'Works only when AI_ALLOW_USAGE_RESET=true on the server.', responses: { 200: { description: 'Reset' }, 403: { description: 'Not allowed on this server' }, 500: { description: 'Server error' } } },
-  },
 
   // ── Fashion Refab (leftover fabric marketplace) ──
   '/api/refab/listings': {

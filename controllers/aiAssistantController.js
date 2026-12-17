@@ -60,7 +60,7 @@ async function ownerAndSetting(ownerEmail) {
 /** The business's AI credits, in the "usage" shape the web and app read (used / limit / remaining). */
 async function creditUsage(ownerEmail, owner) {
   const { setting, user } = owner || (await ownerAndSetting(ownerEmail));
-  return { ...(await credits.balance(ownerEmail, user, setting)), canReset: usageResetAllowed() };
+  return credits.balance(ownerEmail, user, setting);
 }
 
 /** Daily limit from the business owner's plan (team members each get it). Same rules as before credits. */
@@ -74,7 +74,7 @@ function dailyLimitFor({ setting, user }) {
 async function usageToday(actorEmail, limit) {
   const row = await AiUsage.findOne({ actorEmail, day: today() }).lean();
   const used = row?.messages || 0;
-  return { used, limit, remaining: Math.max(limit - used, 0), canReset: usageResetAllowed() };
+  return { used, limit, remaining: Math.max(limit - used, 0) };
 }
 
 /** The usage this request should see: credits, or today's count for older apps. */
@@ -131,7 +131,7 @@ const postChat = async (req, res) => {
           success: false,
           code: 'AI_DAILY_LIMIT',
           error: "You've reached today's assistant limit. It resets tomorrow.",
-          usage: { used: limit, limit, remaining: 0, canReset: usageResetAllowed() },
+          usage: { used: limit, limit, remaining: 0 },
         });
       }
     } else {
@@ -355,22 +355,6 @@ const postVerifyCredits = async (req, res) => {
   }
 };
 
-// POST /api/ai/usage/reset — TESTING ONLY. Works only when AI_ALLOW_USAGE_RESET=true
-// (never set it on the live server). Gives the business its month's plan credits back;
-// tokens and cost stay recorded.
-const usageResetAllowed = () => String(process.env.AI_ALLOW_USAGE_RESET || '').toLowerCase() === 'true';
-
-const postResetUsage = async (req, res) => {
-  if (!usageResetAllowed()) return res.status(403).json({ success: false, error: 'Usage reset is turned off.' });
-  try {
-    if (usesCredits(req)) await AiCredits.updateOne({ ownerEmail: ownerOf(req) }, { $set: { used: 0 } });
-    else await AiUsage.updateOne({ actorEmail: actorOf(req), day: today() }, { $set: { messages: 0 } });
-    res.json({ success: true, data: await usageFor(req) });
-  } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
-  }
-};
-
 /** Credit packs sold since a day (YYYY-MM-DD): how many, credits and Naira. */
 async function creditSales(from) {
   const rows = await AiCreditPurchase.find({ createdAt: { $gte: from } }).select('credits amount').lean();
@@ -524,7 +508,5 @@ module.exports = {
   getUsage,
   getCredits,
   postVerifyCredits,
-  postResetUsage,
-  usageResetAllowed,
   getAdminUsage,
 };
