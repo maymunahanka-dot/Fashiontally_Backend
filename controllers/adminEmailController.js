@@ -4,6 +4,7 @@ const EmailCampaign = require('../models/EmailCampaign');
 const { subscriptionSummary } = require('../services/subscriptionSummary');
 const { buildAdminMessageEmail, sendAdminMessageEmail } = require('../services/emailService');
 const queue = require('../services/adminEmailQueue.service');
+const emailLimits = require('../services/emailLimits');
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const SUBJECT_MAX = 150;
@@ -114,6 +115,26 @@ const getQuota = async (req, res) => {
     res.json({ success: true, data: { ...quota, waiting, daysToClear } });
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });
+  }
+};
+
+// GET /limits: how the account's emails a day are split (admin campaigns / automated emails)
+const getLimits = async (req, res) => {
+  try {
+    await emailLimits.loadLimits(true);
+    res.json({ success: true, data: emailLimits.currentLimits() });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+};
+
+// PUT /limits { admin, auto }: change the split (the two together can't pass the account's total)
+const putLimits = async (req, res) => {
+  try {
+    const data = await emailLimits.saveLimits(req.body, req.admin?.email || 'admin');
+    res.json({ success: true, data });
+  } catch (error) {
+    res.status(error.status || 500).json({ success: false, error: error.message });
   }
 };
 
@@ -295,6 +316,8 @@ const deleteCampaign = async (req, res) => {
 module.exports = {
   getAudience,
   getQuota,
+  getLimits,
+  putLimits,
   listCampaigns,
   getCampaign,
   previewEmail,

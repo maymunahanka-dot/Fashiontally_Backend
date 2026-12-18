@@ -2,7 +2,8 @@
  * services/adminEmailQueue.service.js
  *
  * Sends admin email campaigns in daily batches. Brevo's free plan allows 300 emails a day for
- * each account: admin campaigns get 150 a day of the old account (ADMIN_EMAIL_DAILY_LIMIT); the
+ * each account: admin campaigns get 150 a day of the old account by default; the admin can change
+ * the split on the Email page (services/emailLimits, falls back to ADMIN_EMAIL_DAILY_LIMIT); the
  * other emails have their own allowances (see services/emailBudget and config/brevo).
  *
  * - The count lives in MongoDB (one row per Lagos day), so several servers share it.
@@ -16,16 +17,15 @@
 const cron = require('node-cron');
 const EmailCampaign = require('../models/EmailCampaign');
 const EmailQuota = require('../models/EmailQuota');
+const emailLimits = require('./emailLimits');
 
 const TIMEZONE = 'Africa/Lagos';
 const SEND_FROM_HOUR = 8; // daily batches start at 08:00 Lagos time
 const STUCK_AFTER_MS = 15 * 60 * 1000;
 const MAX_FAILS_IN_A_ROW = 5;
 
-const dailyLimit = () => {
-  const n = parseInt(process.env.ADMIN_EMAIL_DAILY_LIMIT, 10);
-  return Number.isFinite(n) && n > 0 ? n : 150;
-};
+/** Admin campaigns' share of the day (set by the admin, see services/emailLimits). */
+const dailyLimit = () => emailLimits.limitFor('admin');
 
 const sendingEnabled = () => {
   const flag = process.env.ADMIN_EMAILS_ENABLED;
@@ -53,6 +53,7 @@ const lagosTime = (day, hour) => new Date(`${day}T${String(hour).padStart(2, '0'
 
 /** Takes one email from today's allowance; false when it is used up. */
 const claimQuota = async () => {
+  await emailLimits.loadLimits();
   const day = lagosDay();
   try {
     await EmailQuota.updateOne({ day }, { $setOnInsert: { sent: 0 } }, { upsert: true });
@@ -67,6 +68,7 @@ const claimQuota = async () => {
 const refundQuota = () => EmailQuota.updateOne({ day: lagosDay(), sent: { $gt: 0 } }, { $inc: { sent: -1 } });
 
 const quotaStatus = async () => {
+  await emailLimits.loadLimits();
   const day = lagosDay();
   const row = await EmailQuota.findOne({ day }).lean();
   const limit = dailyLimit();

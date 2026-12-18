@@ -7,6 +7,7 @@
  * Old Brevo account (BREVO_API_KEY), 300 a day:
  *   admin campaigns   150 a day (ADMIN_EMAIL_DAILY_LIMIT, counted in adminEmailQueue)
  *   auto  — automated emails                    150 a day (AUTOMATION_EMAIL_DAILY_LIMIT)
+ *   The admin can change the admin/auto split on the admin Email page (services/emailLimits).
  * New Brevo account (NEW_BREVO_API_KEY), 300 a day:
  *   otp   — verification codes                  150 a day (OTP_EMAIL_DAILY_LIMIT)
  *   reset — password reset links                 50 a day (RESET_EMAIL_DAILY_LIMIT)
@@ -17,6 +18,7 @@
  * team invites...) are counted in "other" but still sent when it is full.
  */
 const EmailQuota = require('../models/EmailQuota');
+const emailLimits = require('./emailLimits');
 
 const TIMEZONE = 'Africa/Lagos';
 const DEFAULTS = { otp: 150, reset: 50, other: 100, auto: 150 };
@@ -31,6 +33,7 @@ const lagosDay = (date = new Date()) =>
   new Intl.DateTimeFormat('en-CA', { timeZone: TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
 
 const limitOf = (bucket) => {
+  if (bucket === 'auto') return emailLimits.limitFor('auto'); // set by the admin
   const n = parseInt(process.env[ENV[bucket]], 10);
   return Number.isFinite(n) && n >= 0 ? n : DEFAULTS[bucket];
 };
@@ -39,6 +42,7 @@ const rowDay = (bucket) => `${bucket}:${lagosDay()}`;
 
 /** Takes one email from today's allowance. false = used up (nothing taken). `always` takes it anyway. */
 const claimEmail = async (bucket, { always = false } = {}) => {
+  if (bucket === 'auto') await emailLimits.loadLimits();
   const day = rowDay(bucket);
   try {
     await EmailQuota.updateOne({ day }, { $setOnInsert: { sent: 0 } }, { upsert: true });
@@ -56,6 +60,7 @@ const refundEmail = (bucket) => EmailQuota.updateOne({ day: rowDay(bucket), sent
 
 /** { limit, sentToday, leftToday } for a bucket */
 const budgetStatus = async (bucket) => {
+  if (bucket === 'auto') await emailLimits.loadLimits();
   const row = await EmailQuota.findOne({ day: rowDay(bucket) }).lean();
   const limit = limitOf(bucket);
   const sentToday = row?.sent || 0;

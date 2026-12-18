@@ -194,6 +194,16 @@ const paths7 = {
   '/api/admin/emails/quota': {
     get: { summary: 'Emails left to send today', tags: ['Admin Emails'], security: admin, responses: std('Daily quota') },
   },
+  '/api/admin/emails/limits': {
+    get: { summary: 'How the 300 emails a day are split (admin campaigns / automated emails)', tags: ['Admin Emails'], security: admin, responses: std('{ admin, auto, total, custom, updatedBy, updatedAt }') },
+    put: {
+      summary: 'Change the daily email split',
+      tags: ['Admin Emails'], security: admin,
+      description: 'Whole numbers. The two together cannot be more than the account total (300). Takes effect within 30 seconds on every server.',
+      requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['admin', 'auto'], properties: { admin: { type: 'integer', example: 200 }, auto: { type: 'integer', example: 100 } } } } } },
+      responses: { ...std('The new split'), 400: { description: 'Numbers wrong or over the total' } },
+    },
+  },
   '/api/admin/emails/preview': {
     post: { summary: 'Preview a campaign email (HTML)', tags: ['Admin Emails'], security: admin, requestBody: json({ ...campaignFields, name: { type: 'string', example: 'Ada Okafor', description: 'Name to show in the preview' } }), responses: std('HTML') },
   },
