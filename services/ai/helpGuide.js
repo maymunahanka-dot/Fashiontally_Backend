@@ -77,10 +77,10 @@ For the person's own code, earnings, reward amounts and minimum payout, call acc
 
   ai_assistant: `The FashionTally AI assistant (this chat)
 - Open it with the AI button (web dashboard or app).
-- Ask about clients, orders, designs, invoices, appointments, stock, money, loyalty and feedback; the account owner can also ask about the plan, referral earnings and team. Or ask how to do something in FashionTally.
+- Ask about clients, orders, designs, invoices, appointments, stock, money, loyalty, feedback and staff; the account owner can also ask about the plan, referral earnings and team. Or ask how to do something in FashionTally.
 - Voice note: tap the microphone and speak (allow the microphone once). Your words become text; then send.
-- Make changes: say what to add or edit, e.g. "Add client Ada, 0803...". It can add or edit clients, measurements, orders, appointments, stock items and invoices. A card shows the change; nothing is saved until you tap Confirm.
-- It cannot delete anything, or record income and expenses.
+- Make changes: say what to add or edit, e.g. "Add client Ada, 0803...". It can add or edit clients, measurements, orders, appointments, stock items and invoices, and in the newest version also designs, feedback, income and expenses, loyalty members, blocked days, staff and team members. A card shows the change; nothing is saved until you tap Confirm.
+- It cannot delete anything.
 - New chat starts a fresh chat. There is a daily message limit that depends on the plan and resets the next day.`,
 
   finance: `Finance
@@ -121,10 +121,24 @@ Tips:
 - Team: see the "team" guide. Notifications, password, deleting the account: see the "notifications", "security" and "delete_account" guides.
 - Language: on the sign-in screen, or in the app More > Appearance.`,
 
+  staff: `Staff (your workers: tailors, apprentices and others)
+- Open Staff: in the menu on the left on the web, or in the app's side menu, under CRM.
+- Add: tap Add staff, enter the name (photo, phone, job title, start date, pay, bank details, next of kin and notes are optional), then save. You can also ask this assistant to do it.
+- Pay can be monthly, weekly or per piece. Only the account owner sees pay and bank details.
+- Tap a person to see their details, change their status (Active, On leave, Left), edit or delete them.
+- Clock in login: type a username when adding the person (or later on their page). A code is made and shown once: copy it and give it to them. No email is sent. If it is lost, tap New code on their page. You can also turn the login off there.
+- The person uses the normal login page of the web or app: the username goes in the email box and the code in the password box. They get their own small dashboard: clock in and clock out (as many times a day as they need, for example for a break; only the time between clock in and clock out counts as worked, and only the first clock in can be late), My orders (the orders given to them, without prices or client contacts), Attendance (their own days) and Settings (theme and language). It works from anywhere.
+- Give an order to a staff member: pick a name under Assigned staff when adding or editing an order, or on the order's page. To take it back, pick Nobody.
+- Their page has a round Clock in button. While they are clocked in, a timer on top counts the time.
+- See attendance: open Staff, then the Attendance tab. It shows who came, is late, absent or on leave, with the time in, time out and hours worked. Tap the date to open a calendar and pick any past day, or use the arrows; Today goes back to today. Tap a person to see their month; tap the pencil there to correct, add or remove times. You can also ask this assistant, for example "who is absent today?".
+- Clock in time: set Clock in time and Clock out time for each person when adding or editing them. They are marked late when they come more than the allowed minutes after it (normally 15). Without one, the normal start time is used (9:00 AM unless the business saved another before). There is no shared Work hours setting any more.
+- Work days are normally Monday to Saturday. They cannot be changed in the app.
+- This login does not open the business account. To let someone use FashionTally itself, add them as a team member (see the "team" guide).`,
+
   team: `Team members and what they can do
 - Only the account owner manages the team, on the web: Settings > Team. (In the app, More > Team opens the website.)
 - Invite: tap Add Admin, enter name and email, tick what they may open, then save. They get an email link to set their own password.
-- Permissions you can tick: Dashboard, Clients, Designs, Appointments, Inventory (includes Smart Scan), Invoices, Finances, CRM, Order Management, Settings. They only open the pages you tick.
+- Permissions you can tick: Dashboard, Clients, Designs, Appointments, Inventory (includes Smart Scan), Invoices, Finances, CRM, Order Management, Settings, Staff (HR). They only open the pages you tick.
 - Change or remove: in Settings > Team, edit or delete the person.
 - Team members use the owner's plan and business data. Most team members allowed: Starter 2, Growth 3, Professional 5.`,
 

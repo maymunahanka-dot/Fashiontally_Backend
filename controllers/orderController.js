@@ -1,11 +1,28 @@
 // Orders are stored in the same fashiontally_designs collection as designs,
 // distinguished by type: "order" — matching how mm (the tailor portal) works.
 const Design = require('../models/Design');
+const Staff = require('../models/Staff');
+const SubAdmin = require('../models/SubAdmin');
+
+/**
+ * Who the order is given to. Only the business's own staff can be picked, and the name
+ * always comes from their record. Returns { data } ready to save, or { error }.
+ */
+const withStaff = async (body, owner) => {
+  const data = { ...body };
+  delete data.assignedStaffName;
+  if (data.assignedStaffId === undefined) return { data };
+  const id = String(data.assignedStaffId || '');
+  const staff = id && await Staff.findOne({ id, userEmail: String(owner || '').toLowerCase() }).select('name').lean();
+  if (id && !staff) return { error: 'This staff member was not found. Please pick again.' };
+  return { data: { ...data, assignedStaffId: id, assignedStaffName: staff ? staff.name : '' } };
+};
 
 const createOrder = async (req, res) => {
   try {
-    const data = req.body;
     const userEmail = req.effectiveEmail;
+    const { data, error } = await withStaff(req.body, userEmail);
+    if (error) return res.status(400).json({ success: false, error });
 
     const newOrder = new Design({
       ...data,
@@ -39,7 +56,8 @@ const deleteOrder = async (req, res) => {
 const editOrder = async (req, res) => {
   try {
     const { id } = req.params;
-    const data = req.body;
+    const { data, error } = await withStaff(req.body, req.effectiveEmail);
+    if (error) return res.status(400).json({ success: false, error });
 
     // Same match as the list: older orders were saved without a type
     const updated = await Design.findOneAndUpdate(
@@ -82,4 +100,26 @@ const getOrderByEmail = async (req, res) => {
   }
 };
 
-module.exports = { createOrder, deleteOrder, editOrder, getOrder, getOrderByEmail };
+/** Names to pick from on an order. Team members who handle orders may not see the Staff page, so names only. */
+const getOrderStaff = async (req, res) => {
+  try {
+    const owner = String(req.effectiveEmail || '').toLowerCase();
+    const me = String(req.user?.email || '').toLowerCase();
+    if (me !== owner) {
+      const member = await SubAdmin.findOne({ email: me }).select('permissions').lean();
+      if (member?.permissions?.ordermanagement !== true && member?.permissions?.staff !== true) {
+        return res.status(403).json({ success: false, code: 'NO_PERMISSION', error: "You don't have permission to assign orders." });
+      }
+    }
+    const staff = await Staff.find({ userEmail: owner }).select('id name jobTitle status').sort({ name: 1 }).lean();
+    res.json({
+      success: true,
+      data: staff.filter((s) => s.status !== 'Left').map(({ id, name, jobTitle, status }) => ({ id, name, jobTitle, status })),
+    });
+  } catch (error) {
+    console.error('[orders] staff list failed:', error.message);
+    res.status(500).json({ success: false, error: 'Could not load staff' });
+  }
+};
+
+module.exports = { createOrder, deleteOrder, editOrder, getOrder, getOrderByEmail, getOrderStaff };

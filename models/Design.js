@@ -48,6 +48,9 @@ const designSchema = new mongoose.Schema({
   notes:              { type: String, default: '' },
   orderDate:          { type: String, default: '' },
   dueDate:            { type: String, default: '' },
+  // The staff member making this order (checked and named by orderController)
+  assignedStaffId:    { type: String, default: '', index: true },
+  assignedStaffName:  { type: String, default: '' },
 
   createdAt:          { type: String, default: () => new Date().toISOString() },
   updatedAt:          { type: String, default: () => new Date().toISOString() },

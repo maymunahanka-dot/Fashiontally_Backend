@@ -8,7 +8,8 @@
  *   - the profile, brand settings and settings
  *   - their team members (records, logins, Firebase users)
  *   - all business data: clients (+ measurements), orders, designs, invoices,
- *     inventory, appointments, transactions, CRM, payments, support tickets, ...
+ *     inventory, appointments, transactions, staff, CRM, payments, support tickets, AI chats, ...
+ *   - their photos on Cloudinary (see PHOTOS_TO_DELETE)
  *
  * Each collection lists the field that links a record to the account. Fields
  * holding a *client's* email (e.g. loyaltyMembers.email) are deliberately not used.
@@ -16,6 +17,7 @@
 
 const mongoose = require('mongoose');
 const admin    = require('../firebase/firebase-admin');
+const { deletePhotos } = require('./photoCleanup.service');
 
 /** MongoDB collection → fields that hold the owner's email */
 const MONGO_OWNED = {
@@ -31,6 +33,11 @@ const MONGO_OWNED = {
   fashiontally_appointments:             ['userEmail'],
   fashiontally_appointment_blocks:       ['userEmail'],
   fashiontally_transactions:             ['userEmail'],
+  fashiontally_staff:                    ['userEmail'], // includes pay and bank details
+  fashiontally_staff_logins:             ['userEmail'],
+  fashiontally_attendance:               ['userEmail'],
+  fashiontally_attendance_settings:      ['userEmail'],
+  aichats:                               ['userEmail'], // AI assistant chats (the team's too)
   fashiontally_settings:                 ['userEmail'],
   fashiontally_brand_settings:           ['userEmail'],
   fashiontally_support_tickets:          ['userEmail'],
@@ -48,6 +55,22 @@ const MONGO_OWNED = {
   notification_logs:                     ['email'],
   otp_codes:                             ['target'],
 };
+
+/** MongoDB collection → photo links to delete from Cloudinary along with the records */
+const PHOTOS_TO_DELETE = {
+  fashiontally_staff:          ['photoUrl'],
+  aichats:                     ['photos', 'messages.images'],
+  fashiontally_designs:        ['imageUrl', 'images'],
+  fashiontally_orders:         ['imageUrl', 'images'],
+  fashiontally_inventory:      ['imageUrl'],
+  feedback:                    ['imageUrl'],
+  fashiontally_brand_settings: ['logoUrl'],
+  fashiontally_users:          ['logoUrl'],
+};
+
+/** Every value at a path like "messages.images", looking inside lists. */
+const valuesAt = (doc, path) =>
+  path.split('.').reduce((found, key) => found.flatMap((v) => v?.[key] ?? []), [doc]);
 
 /** Firestore collection → fields that hold the owner's email */
 const FIRESTORE_OWNED = {
@@ -126,7 +149,20 @@ const deleteAccountEverywhere = async (ownerEmail, emailVariants = []) => {
     }
   }
 
-  // ── 4. MongoDB ──
+  // ── 4. MongoDB (note the photo links first: they go with the records) ──
+  const photoUrls = [];
+  for (const [name, photoFields] of Object.entries(PHOTOS_TO_DELETE)) {
+    try {
+      const docs = await db.collection(name)
+        .find({ $or: MONGO_OWNED[name].map((field) => ({ [field]: exactEmail(email) })) })
+        .project(Object.fromEntries(photoFields.map((field) => [field, 1])))
+        .toArray();
+      for (const doc of docs) for (const field of photoFields) photoUrls.push(...valuesAt(doc, field).filter(Boolean));
+    } catch (error) {
+      counts.errors.push(`photo links ${name}: ${error.message}`);
+    }
+  }
+
   for (const [name, fields] of Object.entries(MONGO_OWNED)) {
     try {
       const { deletedCount } = await db.collection(name).deleteMany({
@@ -137,6 +173,11 @@ const deleteAccountEverywhere = async (ownerEmail, emailVariants = []) => {
       counts.errors.push(`mongo ${name}: ${error.message}`);
     }
   }
+
+  // ── 5. Cloudinary, last: photos another record still uses are kept ──
+  const photos = await deletePhotos(db, photoUrls);
+  counts.photos = { deleted: photos.deleted, kept: photos.kept };
+  counts.errors.push(...photos.errors);
 
   console.log(`[account-deletion] ${email}:`, JSON.stringify(counts));
   return counts;

@@ -4,6 +4,7 @@ const paths4 = require('./swaggerPaths4');
 const paths5 = require('./swaggerPaths5');
 const { paths6, metaSignupFields, metaReply } = require('./swaggerPaths6');
 const paths7 = require('./swaggerPaths7');
+const paths8 = require('./swaggerPaths8');
 
 const paths = {
   '/api/auth/signup': {
@@ -923,10 +924,11 @@ const swaggerSpec = {
   components: {
     securitySchemes: {
       bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
+      staffClockAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT', description: 'Staff token from POST /api/staff-clock/login. It does not work on any other link.' },
     },
   },
   security: [{ bearerAuth: [] }],
-  paths: { ...paths, ...paths2, ...paths3, ...paths4, ...paths5, ...paths6, ...paths7 },
+  paths: { ...paths, ...paths2, ...paths3, ...paths4, ...paths5, ...paths6, ...paths7, ...paths8 },
 };
 
 module.exports = swaggerSpec;

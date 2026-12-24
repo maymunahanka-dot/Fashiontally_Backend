@@ -1,7 +1,9 @@
 /**
  * AI assistant (version 1, read-only) — chat endpoints for web and mobile.
  *
- *   POST /api/ai/chat        { message, chatId? }  → { chatId, reply, newChat, carriedOver, usage }
+ *   POST /api/ai/chat        { message, chatId?, photos?, features? }  → { chatId, reply, actions, images, newChat, carriedOver, usage }
+ *                            photos: up to 3 "data:image/jpeg;base64,…" (message may then be empty)
+ *                            features: ['photos'] = this app shows photo / design / feedback cards
  *   GET  /api/ai/chat                               → the open chat's messages + the credits
  *   POST /api/ai/chat/new                           → closes the open chat (user tapped "New chat")
  *   GET  /api/ai/usage                              → the business's AI credits
@@ -26,6 +28,7 @@ const User = require('../models/User');
 const SubAdmin = require('../models/SubAdmin');
 const SystemSetting = require('../models/SystemSetting');
 const ai = require('../services/ai/assistant');
+const aiPhotos = require('../services/ai/photos');
 const openrouter = require('../services/ai/openrouter');
 const credits = require('../services/aiCredits');
 const { subscriptionSummary } = require('../services/subscriptionSummary');
@@ -97,8 +100,18 @@ const postChat = async (req, res) => {
   const actorEmail = actorOf(req);
   const ownerEmail = ownerOf(req);
   const text = String(req.body?.message || '').trim();
+  const features = Array.isArray(req.body?.features) ? req.body.features.map(String) : [];
+  let photos;
+  try {
+    photos = aiPhotos.readPhotos(req.body?.photos);
+  } catch (e) {
+    return res.status(400).json({ success: false, error: e.message, code: 'AI_BAD_PHOTO' });
+  }
+  // Photos need an app that can show them (it says so); a photo alone is a message too
+  const photosOn = features.includes('photos');
+  if (photos.length && !photosOn) return res.status(400).json({ success: false, error: 'Please update the app to send photos', code: 'AI_BAD_PHOTO' });
 
-  if (!text) return res.status(400).json({ success: false, error: 'Message is required' });
+  if (!text && !photos.length) return res.status(400).json({ success: false, error: 'Message is required' });
   if (text.length > MAX_MESSAGE_CHARS) {
     return res.status(400).json({ success: false, error: `Message is too long (max ${MAX_MESSAGE_CHARS} characters)` });
   }
@@ -169,12 +182,24 @@ const postChat = async (req, res) => {
       chat = new AiChat({ id: newId(), userEmail: ownerEmail, actorEmail, summary: carriedOver });
     }
 
+    // Save the photos first, so the records the AI drafts can use them
+    let saved = [];
+    if (photos.length) {
+      const urls = await aiPhotos.savePhotos(photos).catch((e) => {
+        console.error('[ai] photo upload failed:', e.message);
+        throw Object.assign(new Error('Could not save the photo'), { status: 502, code: 'AI_PHOTO_UPLOAD' });
+      });
+      saved = photos.map((p, i) => ({ dataUrl: p.dataUrl, url: urls[i] }));
+    }
+
     const { reply, actions, usage } = await ai.answer({
       ownerEmail,
       who: await whoIs(actorEmail, ownerEmail),
       businessName: user?.businessName || '',
       chat,
       text,
+      photos: saved,
+      photosOn,
     });
     chat.tokensIn += extra.tokensIn;
     chat.tokensOut += extra.tokensOut;
@@ -202,6 +227,7 @@ const postChat = async (req, res) => {
         chatId: chat.id,
         reply,
         actions, // draft creates/edits for the person to confirm
+        images: saved.map((p) => p.url), // the saved photos of the question
         newChat,
         carriedOver: newChat ? carriedOver : '',
         usage: await usageFor(req, owner),
@@ -215,8 +241,8 @@ const postChat = async (req, res) => {
     const status = error.status === 503 ? 503 : error.status === 429 ? 429 : 502;
     res.status(status).json({
       success: false,
-      code: error.status === 402 ? 'AI_CREDIT' : 'AI_ERROR',
-      error: 'The assistant could not answer right now. Please try again.',
+      code: error.code === 'AI_PHOTO_UPLOAD' ? error.code : error.status === 402 ? 'AI_CREDIT' : 'AI_ERROR',
+      error: error.code === 'AI_PHOTO_UPLOAD' ? 'Could not upload the photo. Please try again.' : 'The assistant could not answer right now. Please try again.',
     });
   }
 };

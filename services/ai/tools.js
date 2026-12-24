@@ -20,8 +20,10 @@ const Measurement = require('../../models/Measurement');
 const LoyaltyMember = require('../../models/LoyaltyMember');
 const Feedback = require('../../models/Feedback');
 const SubAdmin = require('../../models/SubAdmin');
+const Staff = require('../../models/Staff');
 const User = require('../../models/User');
 const { Referral, ReferralAccount, ReferralPayout } = require('../../models/Referral');
+const attendance = require('../attendance.service');
 const { getHelp, TOPICS } = require('./helpGuide');
 
 const MAX_ROWS = 15;
@@ -209,6 +211,32 @@ const definitions = [
   {
     type: 'function',
     function: {
+      name: 'list_staff',
+      description: 'Staff (HR): the workers of the business (tailors, apprentices...), with counts. Search by name, phone or job title; a search with few matches returns full details (contact, start date, next of kin, pay for the owner). Not the same as team members, who log in to the app.',
+      parameters: {
+        type: 'object',
+        properties: { query: { type: 'string' }, status: { type: 'string', enum: ['Active', 'On leave', 'Left'] }, limit: { type: 'integer' } },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'staff_attendance',
+      description: 'Staff clock in / clock out records. Without staff: who came, is late, absent, on leave or working now on one day (default today). With staff: that person\'s month (default this month) with days, hours and totals; add date for one day only.',
+      parameters: {
+        type: 'object',
+        properties: {
+          date: { type: 'string', description: 'YYYY-MM-DD' },
+          staff: { type: 'string', description: 'staff name' },
+          month: { type: 'string', description: 'YYYY-MM, with staff' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'account_info',
       description: "The user's own plan and days left, referral code and earnings, or team members.",
       parameters: {
@@ -228,6 +256,31 @@ const ordersFilter = (owner) => ({
 
 const NO_ACCESS = { error: 'This team member has no permission for this page. Ask the account owner.' };
 const allowed = (who, permission) => !!who && (who.isOwner || who.permissions?.[permission] === true);
+
+// The page a team member needs permission for, to read each kind of data (same names as the team form)
+const AREA_LABEL = {
+  clients: 'clients', ordermanagement: 'orders', invoices: 'invoices', appointments: 'appointments',
+  inventory: 'inventory (stock)', finances: 'finances (money)', designs: 'designs', crm: 'CRM (feedback and loyalty)',
+  staff: 'staff',
+};
+const TOOL_AREA = {
+  search_clients: 'clients', get_client: 'clients', list_orders: 'ordermanagement', list_invoices: 'invoices',
+  list_appointments: 'appointments', check_inventory: 'inventory', finance_summary: 'finances',
+  list_designs: 'designs', list_crm: 'crm', list_staff: 'staff',
+  staff_attendance: 'staff',
+};
+const hoursText = (m) => `${Math.floor(m / 60)}h ${m % 60}m`;
+/** "09:00-13:00, 14:00-17:30, worked 7h 30m, late 20m" */
+const clockText = (d) => [
+  ...d.sessions.map((s) => `${s.in}-${s.out || 'not clocked out'}`),
+  d.minutes > 0 && `worked ${hoursText(d.minutes)}`,
+  d.lateMinutes > 0 && `late ${hoursText(d.lateMinutes)}`,
+].filter(Boolean).join(', ');
+
+/** The message a team member gets when they ask for something they are not allowed to open. */
+const noPermission = (area) => ({
+  error: `No permission: this team member is not allowed to open ${AREA_LABEL[area] || area}. Tell them politely they don't have permission for ${AREA_LABEL[area] || area} and to ask the account owner for access. Do not share any of it.`,
+});
 
 const handlers = {
   get_help: async (_owner, { topic }) => ({ guide: getHelp(topic) }),
@@ -261,7 +314,7 @@ const handlers = {
     };
   },
 
-  get_client: async (owner, { name_or_phone }) => {
+  get_client: async (owner, { name_or_phone }, who) => {
     const re = like(name_or_phone || '');
     const matches = await Client.find({ userEmail: owner, $or: [{ name: re }, { phone: re }] }).limit(5).lean();
     if (!matches.length) return { found: false };
@@ -277,7 +330,10 @@ const handlers = {
     ]);
     const orders = allOrders.filter((o) => orderIsFor(o, c));
     const unpaid = invoices.filter((i) => invoiceOwed(i) > 0);
-    return {
+    // A team member sees the client's orders / invoices only with those permissions too
+    const seeOrders = allowed(who, 'ordermanagement');
+    const seeInvoices = allowed(who, 'invoices');
+    const out = {
       name: c.name, phone: c.phone, email: c.email || undefined, address: c.address || undefined,
       notes: c.notes ? String(c.notes).slice(0, 200) : undefined,
       totalSpent: num(c.totalSpent),
@@ -287,6 +343,9 @@ const handlers = {
       unpaidInvoices: unpaid.map((i) => ({ number: i.invoiceNumber, owed: invoiceOwed(i), due: day(i.dueDate) })),
       totalOwedOnInvoices: unpaid.reduce((s, i) => s + invoiceOwed(i), 0),
     };
+    if (!seeOrders) { delete out.totalOrders; delete out.recentOrders; delete out.totalSpent; out.orders = 'hidden: no permission for orders'; }
+    if (!seeInvoices) { delete out.unpaidInvoices; delete out.totalOwedOnInvoices; out.invoices = 'hidden: no permission for invoices'; }
+    return out;
   },
 
   list_orders: async (owner, { status, due_within_days, overdue_only, unpaid_only, client, limit }) => {
@@ -430,6 +489,86 @@ const handlers = {
     };
   },
 
+  // Pay and bank details are for the owner only, and the full account number is never sent to the AI
+  list_staff: async (owner, { query, status, limit }, who) => {
+    const isOwner = who?.isOwner === true;
+    const all = await Staff.find({ userEmail: owner }).sort({ name: 1 }).limit(500).lean();
+    const re = query && String(query).trim() ? like(query) : null;
+    const rows = all.filter((s) =>
+      (!status || (s.status || 'Active') === status) &&
+      (!re || [s.name, s.phone, s.jobTitle].some((v) => re.test(String(v || '')))));
+    const pay = (s) => (num(s.payAmount) ? `${num(s.payAmount)} ${s.payType === 'per_piece' ? 'per piece' : s.payType || 'monthly'}` : undefined);
+    const full = re && rows.length <= 3;
+    const active = all.filter((s) => (s.status || 'Active') === 'Active');
+    const paySum = (type) => active.filter((s) => (s.payType || 'monthly') === type).reduce((t, s) => t + num(s.payAmount), 0);
+    return {
+      totalStaff: all.length,
+      active: active.length,
+      onLeave: all.filter((s) => s.status === 'On leave').length,
+      left: all.filter((s) => s.status === 'Left').length,
+      ...(isOwner ? { activeStaffPay: { perMonth: paySum('monthly'), perWeek: paySum('weekly') } } : { pay: 'hidden (only the owner can see pay and bank details)' }),
+      matches: rows.length,
+      staff: rows.slice(0, clampLimit(limit)).map((s) => ({
+        name: s.name,
+        job: s.jobTitle || undefined,
+        status: s.status || 'Active',
+        phone: s.phone || undefined,
+        startDate: day(s.startDate) || undefined,
+        pay: isOwner ? pay(s) : undefined,
+        ...(full ? {
+          email: s.email || undefined,
+          address: s.address || undefined,
+          nextOfKin: [s.nextOfKinName, s.nextOfKinPhone].filter(Boolean).join(', ') || undefined,
+          notes: s.notes ? String(s.notes).slice(0, 200) : undefined,
+          bank: isOwner && (s.bankName || s.accountNumber)
+            ? [s.bankName, s.accountNumber && `account ending ${String(s.accountNumber).slice(-4)} (full number is on the Staff page)`].filter(Boolean).join(', ')
+            : undefined,
+        } : {}),
+      })),
+    };
+  },
+
+  staff_attendance: async (owner, { date, staff, month }) => {
+    const asked = date ? String(date) : '';
+    if (asked && !attendance.isDate(asked)) return { error: 'date must be YYYY-MM-DD' };
+    if (month && !attendance.isDate(`${month}-01`)) return { error: 'month must be YYYY-MM' };
+
+    if (staff && String(staff).trim()) {
+      const people = await Staff.find({ userEmail: owner, name: like(staff) }).limit(10).lean();
+      if (!people.length) return { found: false };
+      const exact = people.filter((p) => p.name.trim().toLowerCase() === String(staff).trim().toLowerCase());
+      const person = exact.length === 1 ? exact[0] : people[0];
+      if (people.length > 1 && exact.length !== 1) return { found: 'several', pickOne: people.map((p) => ({ name: p.name, job: p.jobTitle || undefined })) };
+      const m = await attendance.personMonth(owner, person, asked ? asked.slice(0, 7) : month ? String(month) : '');
+      if (asked > m.today) return { error: `That day has not come yet. Today is ${m.today}.` };
+      const days = asked ? m.days.filter((d) => d.date === asked) : m.days;
+      return {
+        name: person.name,
+        ...(m.hasLogin ? {} : { note: 'No clock in login yet, so attendance is not counted. The owner can make one on their page.' }),
+        month: m.month,
+        monthTotals: { daysCame: m.totals.present, late: m.totals.late, absent: m.totals.absent, onLeave: m.totals.onLeave, worked: hoursText(m.totals.minutes) },
+        days: days.length ? days.map((d) => [`${d.date} ${d.status}`, d.in && clockText(d)].filter(Boolean).join(': ')) : 'nothing recorded',
+      };
+    }
+
+    const d = await attendance.businessDay(owner, asked);
+    if (d.date > d.today) return { error: `That day has not come yet. Today is ${d.today}.` };
+    const names = (status) => d.rows.filter((x) => x.status === status).map((x) => x.name);
+    const came = d.rows.filter((x) => x.in);
+    const list = (all, max) => (all.length > max ? [...all.slice(0, max), `and ${all.length - max} more`] : all);
+    const groups = { absent: names('Absent'), onLeave: names('On leave'), notInYet: names('Not in yet'), dayOff: names('Day off') };
+    return {
+      date: d.date,
+      counts: {
+        came: came.length, late: names('Late').length, workingNow: d.date === d.today ? came.filter((x) => !x.out).length : undefined,
+        ...Object.fromEntries(Object.entries(groups).map(([k, v]) => [k, v.length])),
+        noLoginSoNotCounted: d.withoutLogin,
+      },
+      ...Object.fromEntries(Object.entries(groups).filter(([, v]) => v.length).map(([k, v]) => [k, list(v, 15)])),
+      came: list(came.map((x) => `${x.name}: ${clockText(x)}`), 20),
+    };
+  },
+
   account_info: async (owner, { what }, who) => {
     if (!who?.isOwner) return { error: 'Only the account owner can see this.' };
 
@@ -490,6 +629,9 @@ const runTool = async (ownerEmail, name, rawArgs, who) => {
   } catch {
     return { error: 'Invalid arguments' };
   }
+  // A team member only reads what their permissions allow (the owner reads everything)
+  const area = TOOL_AREA[name];
+  if (area && !allowed(who, area)) return noPermission(area);
   try {
     return await fn(ownerEmail, args, who);
   } catch (e) {
@@ -498,4 +640,4 @@ const runTool = async (ownerEmail, name, rawArgs, who) => {
   }
 };
 
-module.exports = { definitions, runTool, _internal: { orderStatus, orderBalance, invoiceOwed } };
+module.exports = { definitions, runTool, allowed, noPermission, AREA_LABEL, _internal: { orderStatus, orderBalance, invoiceOwed } };

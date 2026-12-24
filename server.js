@@ -151,6 +151,8 @@ app.use('/api/sms', smsRoutes);
 app.use('/api/transaction', transactionRoutes);
 app.use('/api/feedback', feedbackRoutes);
 app.use('/api/loyalty-member', loyaltyMemberRoutes);
+app.use('/api/staff', require('./routes/staff'));                  // HR: people who work for the business
+app.use('/api/staff-clock', require('./routes/staffClock'));        // staff sign in to clock in and out
 app.use('/api/payment', paymentRoutes);
 app.use('/api/subscription-cancelation', subscriptionCancelationRoutes);
 app.use('/api/upload', uploadRoutes);

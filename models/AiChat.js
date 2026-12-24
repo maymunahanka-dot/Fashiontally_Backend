@@ -12,11 +12,13 @@ const aiChatSchema = new mongoose.Schema(
     closed:        { type: Boolean, default: false },
     summary:       { type: String, default: '' },   // short memory of older messages
     summarizedUpTo:{ type: Number, default: 0 },    // messages[0..n) are covered by summary
+    photos:        { type: [String], default: [] }, // links of photos sent in this chat; "photo 1" = photos[0]
     messages: [{
       _id: false,
       role:    { type: String, enum: ['user', 'assistant'] },
       content: { type: String, default: '' },
       at:      { type: String, default: () => new Date().toISOString() },
+      images:  { type: [String], default: undefined }, // photos sent with this message (links)
       // Draft changes the AI prepared (create/edit cards the person confirms or cancels)
       actions: { type: [mongoose.Schema.Types.Mixed], default: undefined },
     }],

@@ -322,9 +322,14 @@ const paths6 = {
     post: {
       summary: 'Send a message to the AI assistant',
       tags: ['AI Assistant'], security: bearer,
-      description: 'Costs 1 AI credit (402 AI_NO_CREDITS when none are left). Rate limited. The AI can read the business data and suggest actions (create client, order, invoice, appointment, stock…). Actions come back as draft cards; nothing is saved until the user confirms (see /api/ai/chat/action). Replies in the user\'s language.',
-      requestBody: json({ message: { type: 'string', example: 'Who still owes me?' }, chatId: { type: 'string', description: 'Continue this chat. Leave out to use the current one.' } }, ['message']),
-      responses: { 200: { description: 'AI reply, with any draft action cards' }, 400: { description: 'Empty or too long message' }, 402: { description: 'No AI credits left (code AI_NO_CREDITS)' }, 429: { description: 'Too many messages' }, 503: { description: 'AI not set up' } },
+      description: 'Costs 1 AI credit (402 AI_NO_CREDITS when none are left). Rate limited. The AI can read the business data and suggest actions (create client, order, invoice, appointment, stock…). Actions come back as draft cards; nothing is saved until the user confirms (see /api/ai/chat/action). Replies in the user\'s language.\n\nPhotos: apps that send features: ["photos"] may add up to 3 photos (JPG/PNG/WEBP as data URLs, max 4 MB each; the message may then be empty). The photos are saved to Cloudinary and numbered per chat (photo 1, 2…). The AI can read a paper (measurements, client details, orders) and draft the records, or put a photo on a new design, feedback, order or stock item. Cards with a photo have an image link.',
+      requestBody: json({
+        message: { type: 'string', example: 'Who still owes me?' },
+        chatId: { type: 'string', description: 'Continue this chat. Leave out to use the current one.' },
+        photos: { type: 'array', maxItems: 3, items: { type: 'string', example: 'data:image/jpeg;base64,/9j/4AAQ…' }, description: 'Needs features: ["photos"].' },
+        features: { type: 'array', items: { type: 'string', enum: ['photos'] }, description: 'What this app can show. "photos" turns on photos and the design / feedback cards.' },
+      }),
+      responses: { 200: { description: 'AI reply, with any draft action cards, and images (links of the saved photos)' }, 400: { description: 'Empty or too long message, or a bad photo (code AI_BAD_PHOTO)' }, 402: { description: 'No AI credits left (code AI_NO_CREDITS)' }, 429: { description: 'Too many messages' }, 503: { description: 'AI not set up' } },
     },
     get: { summary: 'Get the current AI chat', tags: ['AI Assistant'], security: bearer, responses: { 200: { description: 'Chat messages' }, 500: { description: 'Server error' } } },
   },
