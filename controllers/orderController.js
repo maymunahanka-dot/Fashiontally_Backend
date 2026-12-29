@@ -3,13 +3,14 @@
 const Design = require('../models/Design');
 const Staff = require('../models/Staff');
 const SubAdmin = require('../models/SubAdmin');
+const { invoiceOfOrder, orderDeleted, withoutLinkFields, withoutPayment } = require('../services/recordLinks');
 
 /**
  * Who the order is given to. Only the business's own staff can be picked, and the name
  * always comes from their record. Returns { data } ready to save, or { error }.
  */
 const withStaff = async (body, owner) => {
-  const data = { ...body };
+  const data = withoutLinkFields(body);
   delete data.assignedStaffName;
   if (data.assignedStaffId === undefined) return { data };
   const id = String(data.assignedStaffId || '');
@@ -46,6 +47,7 @@ const deleteOrder = async (req, res) => {
     const { id } = req.params;
     const deleted = await Design.findOneAndDelete({ id, type: 'order' });
     if (!deleted) return res.status(404).json({ success: false, error: 'Order not found' });
+    await orderDeleted(deleted.userEmail, deleted).catch((e) => console.error('[links] invoice not updated:', e.message));
     res.json({ success: true, message: 'Order deleted successfully', data: deleted });
   } catch (error) {
     console.error('❌ Error:', error);
@@ -60,9 +62,13 @@ const editOrder = async (req, res) => {
     if (error) return res.status(400).json({ success: false, error });
 
     // Same match as the list: older orders were saved without a type
+    const match = { id, $or: [{ type: 'order' }, { type: { $exists: false } }, { type: '' }] };
+    // When the order has an invoice, payments are recorded there and the order follows it
+    const current = await Design.findOne(match).select('id userEmail invoiceId').lean();
+    const invoiced = current?.invoiceId && await invoiceOfOrder(current.userEmail, current);
     const updated = await Design.findOneAndUpdate(
-      { id, $or: [{ type: 'order' }, { type: { $exists: false } }, { type: '' }] },
-      { $set: { ...data, type: 'order', updatedAt: new Date().toISOString() } },
+      match,
+      { $set: { ...(invoiced ? withoutPayment(data) : data), type: 'order', updatedAt: new Date().toISOString() } },
       { new: true }
     );
     if (!updated) return res.status(404).json({ success: false, error: 'Order not found' });

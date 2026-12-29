@@ -22,7 +22,9 @@ const HELP = {
   orders: `Orders
 - New order: open Orders, tap + at the top, pick or add the client, fill in garment type, quantity, price, deposit and due date, then Save.
 - Update status: open the order and change Order Status (Pending, Confirmed, In progress, Completed, Delivered, Cancelled).
-- Balance = price minus deposit paid. Record more payments by editing the order.`,
+- Balance = price minus deposit paid. Record more payments by editing the order.
+- Invoice for an order: after saving an order the app asks "Create an invoice for this order?". For an older order, open it and tap Create invoice (or pick an invoice the client already has). Once an order has an invoice, record payments on the invoice: the order's balance updates by itself.
+- Start from a saved design: pick it under Design when adding an order; it goes on the invoice too.`,
 
   designs: `Designs
 - Add: open Designs, tap + at the top, add photos, name, category and (optional) client, then Save.
@@ -85,7 +87,8 @@ For the person's own code, earnings, reward amounts and minimum payout, call acc
 
   finance: `Finance
 - Record income or expense: open Finance, tap + at the top, choose Income or Expense, amount, category, date, then Save.
-- The Finance page shows totals for income, expenses and profit.`,
+- The Finance page shows totals for income, expenses and profit.
+- Invoices, orders and stock can be added for you: when an invoice is paid (fully or partly), an order has a deposit, or stock is added, the app asks "Add this to Finance?". Choose Income or Expense and tap Add, or Not now. The same payment is never added twice, and later payments add only the new money.`,
 
   import: `Import from Excel or CSV (Clients, Inventory, Orders, Invoices)
 Steps:

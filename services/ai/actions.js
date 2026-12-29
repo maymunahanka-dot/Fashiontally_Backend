@@ -368,14 +368,15 @@ const builders = {
     if (has(a.price) || has(a.amount_paid)) {
       const price = has(a.price) ? num(a.price) : num(o.price);
       const paid = has(a.amount_paid) ? num(a.amount_paid) : num(o.depositPaid || o.deposit);
+      if (o.invoiceId && has(a.amount_paid)) return fail(`This order has invoice ${o.invoiceNumber}. Record the payment on the invoice with edit_invoice; the order's balance updates by itself.`);
       if (paid > price) return fail('Amount paid is more than the price.');
-      Object.assign(set, {
+      Object.assign(set, o.invoiceId ? { price, basePrice: price } : {
         price, basePrice: price, depositPaid: paid, deposit: paid,
         balance: price - paid, balanceDue: price - paid, paymentStatus: paymentStatus(price, paid),
       });
       if (has(a.price)) lines.push(['Price', `${money(o.price)} → ${money(price)}`]);
       if (has(a.amount_paid)) lines.push(['Paid so far', `${money(o.depositPaid || o.deposit)} → ${money(paid)}`]);
-      lines.push(['Balance', money(price - paid)]);
+      lines.push(o.invoiceId ? ['Invoice', `${o.invoiceNumber} is not changed`] : ['Balance', money(price - paid)]);
     }
     if (photo.url) {
       set.imageUrl = photo.url;

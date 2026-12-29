@@ -51,6 +51,11 @@ const designSchema = new mongoose.Schema({
   // The staff member making this order (checked and named by orderController)
   assignedStaffId:    { type: String, default: '', index: true },
   assignedStaffName:  { type: String, default: '' },
+  // The invoice of this order (set by services/recordLinks.js) and the saved design it was made from
+  invoiceId:          { type: String, default: '' },
+  invoiceNumber:      { type: String, default: '' },
+  designId:           { type: String, default: '' },
+  designName:         { type: String, default: '' },
 
   createdAt:          { type: String, default: () => new Date().toISOString() },
   updatedAt:          { type: String, default: () => new Date().toISOString() },

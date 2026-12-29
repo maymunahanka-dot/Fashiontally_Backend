@@ -253,4 +253,59 @@ module.exports = {
       },
     },
   },
+
+  // ── Links between orders, invoices, stock and Finance ─────────────────────
+  '/api/transaction/link/{kind}/{id}': {
+    get: {
+      summary: 'What to ask about an invoice or order', tags: ['Transaction'], security: user,
+      description: 'pending = money paid minus money already in Finance (negative when the paid amount went down). An order that has an invoice answers for its invoice. gone = the record was deleted but its money is still in Finance.',
+      parameters: [{ ...pathParam('kind', 'inventory answers only id, label and canFinance'), schema: { type: 'string', enum: ['invoice', 'order', 'inventory'] } }, pathParam('id', 'Invoice, order or stock item id')],
+      responses: {
+        200: reply('The link', { link: obj({
+          kind: S, id: S, gone: B, label: S, clientName: S, paymentMethod: S, canFinance: B, canInvoice: B, paid: N, recorded: N, pending: N,
+          order: { ...obj({ id: S, title: S, price: N }), nullable: true },
+          invoice: { ...obj({ id: S, number: S, amount: N, status: S }), nullable: true },
+          invoices: list(obj({ id: S, number: S, amount: N, date: date() })),
+        }) }),
+        401: err('No token or invalid token'), 404: err('Not found'), 500: err('Server error'),
+      },
+    },
+    post: {
+      summary: 'Add the money of an invoice, order or stock purchase to Finance', tags: ['Transaction'], security: user,
+      description: 'For an invoice or order the server works out the amount: only money that is not in Finance yet. When the paid amount went down, the newest linked records are lowered. Sending it twice adds nothing.',
+      parameters: [{ ...pathParam('kind'), schema: { type: 'string', enum: ['invoice', 'order', 'inventory'] } }, pathParam('id', 'Invoice, order or stock item id')],
+      requestBody: body({
+        type: { type: 'string', enum: ['income', 'expense'] }, date: date('Default today'), paymentMethod: { type: 'string', example: 'Cash' },
+        amount: { type: 'number', description: 'Stock only: how much was paid' }, quantity: { type: 'number', description: 'Stock only' },
+        key: { type: 'string', description: 'Stock only, required: made once per purchase, at least 6 letters or numbers' },
+      }),
+      responses: {
+        200: reply('Nothing to add (already: true), or the records were lowered', { already: B, removed: list(S) }),
+        201: reply('Added', { already: B, data: { type: 'object' } }),
+        400: err('Bad kind, amount or key'), 401: err('No token or invalid token'), 403: err('NO_PERMISSION: no access to Finance'), 404: err('Not found'), 500: err('Server error'),
+      },
+    },
+  },
+  '/api/transaction/link/{kind}/{id}/remove': {
+    post: {
+      summary: 'Remove the money of a deleted invoice or order from Finance', tags: ['Transaction'], security: user,
+      parameters: [{ ...pathParam('kind'), schema: { type: 'string', enum: ['invoice', 'order'] } }, pathParam('id', 'Id of the deleted invoice or order')],
+      responses: {
+        200: reply('Removed', { removed: list(S) }), 401: err('No token or invalid token'), 403: err('NO_PERMISSION'),
+        409: err('STILL_EXISTS: the invoice or order was not deleted'), 500: err('Server error'),
+      },
+    },
+  },
+  '/api/invoice/from-order/{orderId}': {
+    post: {
+      summary: 'Create the invoice of an order', tags: ['Invoice'], security: user,
+      description: 'Same items, total, due date and deposit as the order. An order has one invoice: calling it again returns that one. Afterwards payments are recorded on the invoice and the order follows.',
+      parameters: [pathParam('orderId')],
+      requestBody: body({ invoiceId: { type: 'string', description: 'Use this existing invoice of the client instead of making a new one' } }),
+      responses: {
+        200: reply('The existing invoice', { already: B, data: { type: 'object' } }), 201: reply('Created', { data: { type: 'object' } }),
+        401: err('No token or invalid token'), 403: err('NO_PERMISSION or FREE_PLAN_LIMIT'), 404: err('Not found'), 409: err('IN_USE: that invoice is on another order'), 500: err('Server error'),
+      },
+    },
+  },
 };

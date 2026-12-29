@@ -1,8 +1,12 @@
 const Invoice = require('../models/Invoice');
+const { invoiceDeleted, syncOrderFromInvoice, withoutOrderId } = require('../services/recordLinks');
+
+/** The invoice is saved already: a problem with its order must not look like a failed save. */
+const thenLink = (work) => work.catch((error) => console.error('[links] order not updated:', error.message));
 
 const createInvoice = async (req, res) => {
   try {
-    const data = req.body;
+    const data = withoutOrderId(req.body);
     const userEmail = req.effectiveEmail;
     const newInvoice = new Invoice({
       ...data,
@@ -24,6 +28,7 @@ const deleteInvoice = async (req, res) => {
     const { id } = req.params;
     const deleted = await Invoice.findOneAndDelete({ id });
     if (!deleted) return res.status(404).json({ success: false, error: 'Invoice not found' });
+    await thenLink(invoiceDeleted(deleted.userEmail, deleted));
     res.json({ success: true, message: 'Invoice deleted successfully', data: deleted });
   } catch (error) {
     console.error('❌ Error:', error);
@@ -34,13 +39,14 @@ const deleteInvoice = async (req, res) => {
 const editInvoice = async (req, res) => {
   try {
     const { id } = req.params;
-    const data = req.body;
+    const data = withoutOrderId(req.body);
     const updated = await Invoice.findOneAndUpdate(
       { id },
       { $set: { ...data, updatedAt: new Date().toISOString() } },
       { new: true }
     );
     if (!updated) return res.status(404).json({ success: false, error: 'Invoice not found' });
+    await thenLink(syncOrderFromInvoice(updated));
     res.json({ success: true, message: 'Invoice updated successfully', data: updated });
   } catch (error) {
     console.error('❌ Error:', error);

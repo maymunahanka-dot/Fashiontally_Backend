@@ -1,4 +1,5 @@
 const Transaction = require('../models/Transaction');
+const { withoutLinkFields } = require('../services/recordLinks');
 
 /** A transaction lookup limited to the signed-in account (older records may differ in case). */
 const ownTransaction = (req, id) => ({
@@ -8,7 +9,7 @@ const ownTransaction = (req, id) => ({
 
 const createTransaction = async (req, res) => {
   try {
-    const data = req.body;
+    const data = withoutLinkFields(req.body);
     const userEmail = req.effectiveEmail;
     const newTransaction = new Transaction({
       ...data,
@@ -44,7 +45,7 @@ const editTransaction = async (req, res) => {
     const { id: _id, _id: _mongoId, userEmail: _owner, createdAt: _created, ...data } = req.body || {};
     const updated = await Transaction.findOneAndUpdate(
       ownTransaction(req, id),
-      { $set: { ...data, updatedAt: new Date().toISOString() } },
+      { $set: { ...withoutLinkFields(data), updatedAt: new Date().toISOString() } },
       { new: true }
     );
     if (!updated) return res.status(404).json({ success: false, error: 'Transaction not found' });

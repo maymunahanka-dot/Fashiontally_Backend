@@ -19,6 +19,7 @@ const invoiceSchema = new mongoose.Schema({
     paymentMethod: { type: String, default: '' },
     items: { type: [invoiceItemSchema], default: [] },
     linkedDesigns: { type: [String], default: [] },
+    orderId: { type: String, default: '' }, // the order this invoice is for (services/recordLinks.js)
     subtotal: { type: Number, default: 0 },
     discount: { type: Number, default: 0 },
     discountAmount: { type: Number, default: 0 },
