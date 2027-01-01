@@ -793,7 +793,7 @@ const paths = {
         },
       ],
       responses: {
-        200: { description: 'Returns array of records sorted by createdAt descending' },
+        200: { description: 'Returns array of records sorted by createdAt descending. images = up to 3 photo links, the cover first; imageUrl = the cover.' },
         401: { description: 'No token or invalid token' },
         500: { description: 'Server error' },
       },
@@ -807,7 +807,7 @@ const paths = {
       security: [{ bearerAuth: [] }],
       parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }],
       responses: {
-        200: { description: 'Returns the design object' },
+        200: { description: 'Returns the design object. images = up to 3 photo links, the cover first; imageUrl = the cover.' },
         401: { description: 'No token or invalid token' },
         404: { description: 'Design not found' },
         500: { description: 'Server error' },
@@ -839,8 +839,7 @@ const paths = {
                     customCategory: '',
                     description: 'Beautiful ankara dress',
                     price: 85000,
-                    imageUrl: '',
-                    images: [],
+                    images: ['new', 'new'],
                     clientId: '',
                     clientName: 'Jane Doe',
                     clientPhone: '08012345678',
@@ -859,6 +858,7 @@ const paths = {
       },
       responses: {
         201: { description: 'Design created — returns saved document' },
+        400: { description: 'More than 3 photos, a photo over 10 MB, or a file that is not an image' },
         401: { description: 'No token or invalid token' },
         500: { description: 'Server error' },
       },
@@ -883,7 +883,7 @@ const paths = {
                 data: {
                   type: 'string',
                   description: 'JSON string of fields to update',
-                  example: '{"name":"Updated Dress","price":90000,"status":"Completed"}',
+                  example: '{"name":"Updated Dress","price":90000,"images":["https://res.cloudinary.com/demo/image/upload/dress.jpg","new"]}',
                 },
                 images: { type: 'array', maxItems: 3, items: { type: 'string', format: 'binary' }, description: 'New photos (each max 10MB)' },
                 image: { type: 'string', format: 'binary', description: 'One photo, for older apps: replaces the cover' },
@@ -894,6 +894,7 @@ const paths = {
       },
       responses: {
         200: { description: 'Design updated successfully' },
+        400: { description: 'More than 3 photos, a photo over 10 MB, or a file that is not an image' },
         401: { description: 'No token or invalid token' },
         404: { description: 'Design not found' },
         500: { description: 'Server error' },
