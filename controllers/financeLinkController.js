@@ -4,6 +4,7 @@ const Inventory = require('../models/Inventory');
 const Invoice = require('../models/Invoice');
 const Transaction = require('../models/Transaction');
 const links = require('../services/recordLinks');
+const { offerOf } = require('../services/loyaltyLink');
 
 const fail = (res, status, error, code) => res.status(status).json({ success: false, ...(code ? { code } : {}), error });
 const crash = (res, where, error) => {
@@ -38,10 +39,12 @@ const getLink = async (req, res) => {
       return res.json({ success: true, link: { kind, id: item.id, label: item.name, canFinance: await links.canUseFinance(req) } });
     }
     if (kind !== 'invoice' && kind !== 'order') return fail(res, 400, 'Unknown kind');
-    const [m, canFinance, canInvoice] = await Promise.all([
-      links.moneyOf(owner, kind, id), links.canUseFinance(req), links.teamCan(req, 'invoices'),
+    const [m, canFinance, canInvoice, canOrder] = await Promise.all([
+      links.moneyOf(owner, kind, id), links.canUseFinance(req), links.teamCan(req, 'invoices'), links.teamCan(req, 'ordermanagement'),
     ]);
-    if (m.gone && !m.entries.length) return fail(res, 404, 'Not found', 'NOT_FOUND');
+    // a problem with loyalty must not hide the Finance question
+    const loyalty = await offerOf(req, kind, id, m).catch((error) => { console.error('[links] loyalty failed:', error.message); return null; });
+    if (m.gone && !m.entries.length && !loyalty?.hasAwards) return fail(res, 404, 'Not found', 'NOT_FOUND');
     const { order, invoice } = m;
     res.json({
       success: true,
@@ -55,6 +58,9 @@ const getLink = async (req, res) => {
         canFinance,
         canInvoice,
         ...(canFinance ? { paid: m.paid, recorded: m.recorded, pending: m.pending } : { paid: 0, recorded: 0, pending: 0 }),
+        loyalty,
+        // payments are recorded on the invoice when there is one
+        payment: canInvoice || canOrder ? { paid: m.paid, total: m.total, canEdit: m.source.kind === 'invoice' ? canInvoice : canOrder } : null,
         order: order && { id: order.id, title: links.orderTitle(order), price: links.num(order.price) },
         invoice: invoice && { id: invoice.id, number: invoice.invoiceNumber, amount: links.num(invoice.amount), status: invoice.status },
         invoices: kind === 'order' && order && !invoice && canInvoice ? await links.invoicesToLink(owner, order) : [],

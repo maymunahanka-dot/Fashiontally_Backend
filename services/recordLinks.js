@@ -11,6 +11,7 @@
  */
 const Design = require('../models/Design');
 const Invoice = require('../models/Invoice');
+const LoyaltyMember = require('../models/LoyaltyMember');
 const SubAdmin = require('../models/SubAdmin');
 const Transaction = require('../models/Transaction');
 const { hasActivePlan } = require('./freePlan');
@@ -42,6 +43,8 @@ const paidOnInvoice = (inv) => {
   return 0;
 };
 const paidOnOrder = (o) => num(o?.depositPaid) || num(o?.deposit);
+/** What the whole order costs */
+const orderTotal = (o) => num(o?.price) || round2(num(o?.basePrice) + (o?.additionalItems || []).reduce((sum, x) => sum + num(x?.price), 0));
 const orderTitle = (o) => o?.garmentDescription || o?.name || o?.title || o?.garmentType || 'Order';
 
 /** While the MongoDB watcher is off, records changed next to the main one are copied to Firebase here. */
@@ -92,13 +95,20 @@ const invoiceOfOrder = async (owner, order) => {
   return invoice && invoice.orderId === order.id ? invoice : null;
 };
 
-/** Finance records move with the money: deleting one side of a pair hands them to the other. */
+/** Finance records and loyalty points move with the money: deleting one side of a pair hands them to the other. */
 const moveEntries = async (owner, from, to) => {
   const q = { userEmail: owned(owner), sourceType: from.kind, sourceId: from.id };
   const rows = await Transaction.find(q).lean();
   for (const row of rows) {
     const saved = await Transaction.findOneAndUpdate({ id: row.id }, { $set: { sourceType: to.kind, sourceId: to.id, sourceLabel: to.label } }, { new: true }).lean();
     mirror('fashiontally_transactions', saved);
+  }
+  const [was, now] = [`${from.kind}:${from.id}`, `${to.kind}:${to.id}`];
+  const members = await LoyaltyMember.find({ tailorId: owned(owner), 'awards.sourceIds': was }).lean();
+  for (const member of members) {
+    const awards = member.awards.map((a) => (a.sourceIds.includes(was) ? { ...a, sourceIds: [...new Set([...a.sourceIds, now])] } : a));
+    const saved = await LoyaltyMember.findOneAndUpdate({ id: member.id }, { $set: { awards } }, { new: true }).lean();
+    mirror('loyaltyMembers', saved);
   }
 };
 
@@ -183,7 +193,7 @@ const canUseFinance = async (req) => (await teamCan(req, 'finances')) && hasActi
 const sameMoney = (a, b, already) => Math.abs(a - b) < (already ? Math.min(20, Math.max(0.01, Math.max(a, b) * 0.01)) : 0.01);
 
 /**
- * What one record has to do with Finance: money paid, money already added, and the rest.
+ * What one record has to do with Finance: its price (`total`), money paid, money already added, and the rest.
  * An order that has an invoice answers for its invoice. `gone`: the record was deleted.
  */
 const moneyOf = async (owner, kind, id) => {
@@ -204,12 +214,13 @@ const moneyOf = async (owner, kind, id) => {
   const recorded = round2(entries.reduce((sum, t) => sum + num(t.amount), 0));
   const gone = !invoice && !order;
   const paid = invoice ? paidOnInvoice(invoice) : order ? paidOnOrder(order) : 0;
+  const total = invoice ? num(invoice.amount) : orderTotal(order);
   const settled = sameMoney(paid, recorded, recorded > 0 && paid > 0);
-  return { source, order, invoice, entries, recorded, paid, gone, pending: settled ? 0 : round2(paid - recorded) };
+  return { source, order, invoice, entries, recorded, paid, total, gone, pending: settled ? 0 : round2(paid - recorded) };
 };
 
 module.exports = {
   canUseFinance, findInvoice, findOrder, invoiceDeleted, invoiceFieldsFor, invoiceOfOrder, invoicesToLink, linkInvoice, mirror,
-  mirrorDelete, moneyOf, num, orderDeleted, orderTitle, owned, paidOnInvoice, round2, syncOrderFromInvoice, teamCan, text,
+  mirrorDelete, moneyOf, num, orderDeleted, orderTitle, owned, paidOnInvoice, round2, sameMoney, syncOrderFromInvoice, teamCan, text,
   withoutLinkFields, withoutOrderId, withoutPayment,
 };

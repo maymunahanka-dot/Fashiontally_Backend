@@ -11,23 +11,49 @@ const uploadImageToCloudinary = (buffer) => {
   });
 };
 
+const MAX_IMAGES = 3;
+
+/**
+ * The photos a design should have; the first is the cover (imageUrl).
+ * Newer apps send `images`: links to keep, with "new" where each uploaded file goes.
+ * Older apps know one photo only: theirs replaces the cover and the other photos stay.
+ * undefined = the photos were not touched.
+ */
+const pickImages = async (data, files = {}, old) => {
+  const uploads = [...(files.image || []), ...(files.images || [])];
+  const sent = Array.isArray(data.images) ? data.images.filter((u) => u && typeof u === 'string') : null;
+  const isList = sent && (files.images?.length || (sent.length ? !files.image : !data.imageUrl && !files.image));
+  if (!isList && !uploads.length && data.imageUrl === undefined) return undefined;
+
+  const kept = isList ? sent.filter((u) => u !== 'new') : [];
+  if (isList && kept.length + uploads.length > MAX_IMAGES) {
+    throw Object.assign(new Error(`You can add up to ${MAX_IMAGES} photos`), { status: 400 });
+  }
+  const urls = await Promise.all(uploads.map((f) => uploadImageToCloudinary(f.buffer)));
+  let list;
+  if (isList) {
+    list = sent.map((u) => (u === 'new' ? urls.shift() : u)).concat(urls);
+  } else {
+    const before = old?.images?.length ? old.images : [old?.imageUrl];
+    list = [urls[0] || data.imageUrl, ...before.filter((u) => u !== (old?.imageUrl || before[0]))];
+  }
+  return [...new Set(list.filter(Boolean))].slice(0, MAX_IMAGES);
+};
+
 const createDesign = async (req, res) => {
   try {
     const data = JSON.parse(req.body.data || '{}');
     const userEmail = req.effectiveEmail;
 
-    let imageUrl = data.imageUrl || '';
-    if (req.file) {
-      imageUrl = await uploadImageToCloudinary(req.file.buffer);
-    }
+    const images = (await pickImages(data, req.files)) || [];
 
     const newDesign = new Design({
       ...data,
       type: data.type || 'design',   // preserve type from client, default to "design"
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
       userEmail,
-      imageUrl,
-      images: imageUrl ? [imageUrl] : (data.images || []),
+      imageUrl: images[0] || '',
+      images,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     });
@@ -35,7 +61,7 @@ const createDesign = async (req, res) => {
     res.status(201).json({ success: true, message: 'Design created successfully', data: newDesign });
   } catch (error) {
     console.error('❌ Error:', error);
-    res.status(500).json({ success: false, error: error.message });
+    res.status(error.status || 500).json({ success: false, error: error.message });
   }
 };
 
@@ -56,18 +82,18 @@ const editDesign = async (req, res) => {
     const { id } = req.params;
     const data = JSON.parse(req.body.data || '{}');
 
-    let imageUrl = data.imageUrl;
-    if (req.file) {
-      imageUrl = await uploadImageToCloudinary(req.file.buffer);
-    }
+    const { images: _images, imageUrl: _imageUrl, ...fields } = data;
+    const old = await Design.findOne({ id });
+    if (!old) return res.status(404).json({ success: false, error: 'Design not found' });
+    const images = await pickImages(data, req.files, old);
 
     const updatePayload = {
-      ...data,
+      ...fields,
       updatedAt: new Date().toISOString(),
     };
-    if (imageUrl !== undefined) {
-      updatePayload.imageUrl = imageUrl;
-      updatePayload.images = imageUrl ? [imageUrl] : [];
+    if (images) {
+      updatePayload.imageUrl = images[0] || '';
+      updatePayload.images = images;
     }
 
     const updated = await Design.findOneAndUpdate(
@@ -79,7 +105,7 @@ const editDesign = async (req, res) => {
     res.json({ success: true, message: 'Design updated successfully', data: updated });
   } catch (error) {
     console.error('❌ Error:', error);
-    res.status(500).json({ success: false, error: error.message });
+    res.status(error.status || 500).json({ success: false, error: error.message });
   }
 };
 
@@ -129,4 +155,4 @@ const getDesignByEmail = async (req, res) => {
   }
 };
 
-module.exports = { createDesign, deleteDesign, editDesign, getDesign, getDesignByEmail };
+module.exports = { MAX_IMAGES, createDesign, deleteDesign, editDesign, getDesign, getDesignByEmail };

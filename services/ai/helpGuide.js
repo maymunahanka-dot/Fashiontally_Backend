@@ -27,7 +27,7 @@ const HELP = {
 - Start from a saved design: pick it under Design when adding an order; it goes on the invoice too.`,
 
   designs: `Designs
-- Add: open Designs, tap + at the top, add photos, name, category and (optional) client, then Save.
+- Add: open Designs, tap + at the top, add up to 3 photos (the first is the cover), name, category and (optional) client, then Save.
 - Open a design to see details, edit or delete it.`,
 
   invoices: `Invoices
@@ -88,7 +88,7 @@ For the person's own code, earnings, reward amounts and minimum payout, call acc
   finance: `Finance
 - Record income or expense: open Finance, tap + at the top, choose Income or Expense, amount, category, date, then Save.
 - The Finance page shows totals for income, expenses and profit.
-- Invoices, orders and stock can be added for you: when an invoice is paid (fully or partly), an order has a deposit, or stock is added, the app asks "Add this to Finance?". Choose Income or Expense and tap Add, or Not now. The same payment is never added twice, and later payments add only the new money.`,
+- Invoices, orders and stock can be added for you: when an invoice is paid (fully or partly), an order has a deposit, or stock is added, the app shows a box with "Add to Finance" ticked. Choose Income or Expense and tap Add, or Not now. The same payment is never added twice, and later payments add only the new money.`,
 
   import: `Import from Excel or CSV (Clients, Inventory, Orders, Invoices)
 Steps:
@@ -115,11 +115,14 @@ Tips:
   crm: `CRM / Loyalty
 - Open CRM to see loyalty members, points and total spent.
 - Add a member: tap + on CRM, pick the client and set points.
+- Change a payment: open the order or invoice and tap Update on the Payment line, then choose Unpaid, Partially Paid or Paid. An order and its invoice change together.
+- Points for sales: points are given only when an invoice or order is fully paid. When a payment is saved, one box shows what can be done, already ticked: create the invoice, add to Finance, give loyalty points (a client who is not a member yet is added). Untick what you don't want and tap Add. The same payment never gives points twice.
+- Points settings: CRM > Loyalty > Points settings. Choose how much money gives 1 point, how much a client must spend for Silver, Gold and Platinum, and whether to be asked at all. Levels go up by themselves.
 - Feedback and ratings: open CRM > Feedback to see reviews and ratings. To add one, tap Add Feedback, pick the client, choose 1-5 stars, write the comment (optional: product, order, invoice, photo), choose if it is public, then save.`,
 
   settings: `Settings
 - Profile: Settings (web) or More > Edit Profile (app) to change name, phone, photo.
-- Brand: Settings > Brand (web) or More > Brand (app). There you set the business name, logo, phone, address, brand colors, currency, invoice footer text, terms and conditions, and bank details (up to two accounts) shown on invoices.
+- Brand: Settings > Brand (web) or More > Brand (app). There you set the business name, logo, phone, address, brand color, currency, invoice footer text, terms and conditions, and bank details (up to two accounts) shown on invoices. The terms and the footer text are at the bottom of every invoice and its PDF.
 - Currency: choose it in Brand. Money is shown in that currency; amounts are saved in Naira.
 - Team: see the "team" guide. Notifications, password, deleting the account: see the "notifications", "security" and "delete_account" guides.
 - Language: on the sign-in screen, or in the app More > Appearance.`,

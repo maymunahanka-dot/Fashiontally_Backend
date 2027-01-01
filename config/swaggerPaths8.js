@@ -77,6 +77,10 @@ const totals = obj({
   present: { type: 'integer', description: 'Days they came, late days included' },
   late: { type: 'integer' }, absent: { type: 'integer' }, onLeave: { type: 'integer' }, minutes: { type: 'integer' },
 });
+const loyaltySettings = {
+  ask: { type: 'boolean', description: 'Offer points when a payment is saved' }, nairaPerPoint: { type: 'number', example: 1000 },
+  silver: { type: 'number', example: 100000 }, gold: { type: 'number', example: 500000 }, platinum: { type: 'number', example: 1000000 },
+};
 const settings = {
   startTime: time(),
   graceMinutes: { type: 'integer', minimum: 0, maximum: 240, example: 15, description: 'Minutes allowed before a person is late' },
@@ -263,6 +267,8 @@ module.exports = {
       responses: {
         200: reply('The link', { link: obj({
           kind: S, id: S, gone: B, label: S, clientName: S, paymentMethod: S, canFinance: B, canInvoice: B, paid: N, recorded: N, pending: N,
+          payment: { ...obj({ paid: N, total: N, canEdit: B }), nullable: true },
+          loyalty: { ...obj({ ask: B, due: B, points: N, given: N, hasAwards: B, name: S, member: { ...obj({ id: S, level: S, points: N }), nullable: true } }), nullable: true },
           order: { ...obj({ id: S, title: S, price: N }), nullable: true },
           invoice: { ...obj({ id: S, number: S, amount: N, status: S }), nullable: true },
           invoices: list(obj({ id: S, number: S, amount: N, date: date() })),
@@ -294,6 +300,29 @@ module.exports = {
         200: reply('Removed', { removed: list(S) }), 401: err('No token or invalid token'), 403: err('NO_PERMISSION'),
         409: err('STILL_EXISTS: the invoice or order was not deleted'), 500: err('Server error'),
       },
+    },
+  },
+  '/api/loyalty-member/from-sale/{kind}/{id}': {
+    post: {
+      summary: 'Give loyalty points for an invoice or order that is fully paid', tags: ['Loyalty Member'], security: user,
+      description: 'Only money that has not given points yet counts, so sending it twice adds nothing. A client who is not a member is added first. When the paid amount went down, or the sale was deleted, points are taken back.',
+      parameters: [{ ...pathParam('kind'), schema: { type: 'string', enum: ['invoice', 'order'] } }, pathParam('id', 'Invoice or order id')],
+      requestBody: body({ points: { type: 'integer', description: 'Default: worked out from the settings' } }),
+      responses: {
+        200: reply('The member', { already: B, data: { type: 'object' } }), 400: err('Bad kind or points'), 401: err('No token or invalid token'),
+        403: err('NO_PERMISSION: no access to CRM'), 404: err('Not found'), 500: err('Server error'),
+      },
+    },
+  },
+  '/api/loyalty-member/settings': {
+    get: {
+      summary: 'How points and levels work for this business', tags: ['Loyalty Member'], security: user,
+      responses: { 200: reply('Settings (defaults when none are saved)', { settings: obj(loyaltySettings) }), 401: err('No token or invalid token'), 403: err('NO_PERMISSION'), 500: err('Server error') },
+    },
+    put: {
+      summary: 'Save how points and levels work', tags: ['Loyalty Member'], security: user, description: 'Send only what changes. Amounts are in Naira.',
+      requestBody: body(loyaltySettings),
+      responses: { 200: reply('Saved settings', { settings: obj(loyaltySettings) }), 400: err('An amount is 0 or the levels are not in order'), 401: err('No token or invalid token'), 403: err('NO_PERMISSION'), 500: err('Server error') },
     },
   },
   '/api/invoice/from-order/{orderId}': {

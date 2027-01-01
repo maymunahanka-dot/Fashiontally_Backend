@@ -818,7 +818,7 @@ const paths = {
   '/api/design/create': {
     post: {
       summary: 'Create a new design (image uploaded to Cloudinary)',
-      description: 'Send as multipart/form-data. The "data" field is a JSON string of all design fields. Optionally attach an image file. Set type="design" (default) or type="order" in the data JSON.',
+      description: 'Send as multipart/form-data. The "data" field is a JSON string of all design fields. Attach up to 3 photos as "images"; the first one is the cover. In data.images, put the links to keep and "new" where each attached file goes. Older apps send one file as "image". Set type="design" (default) or type="order" in the data JSON.',
       tags: ['Design'],
       security: [{ bearerAuth: [] }],
       requestBody: {
@@ -850,7 +850,8 @@ const paths = {
                     dueDate: '2025-09-01',
                   }),
                 },
-                image: { type: 'string', format: 'binary', description: 'Optional design image (max 10MB)' },
+                images: { type: 'array', maxItems: 3, items: { type: 'string', format: 'binary' }, description: 'New photos (each max 10MB)' },
+                image: { type: 'string', format: 'binary', description: 'One photo, for older apps' },
               },
             },
           },
@@ -866,7 +867,8 @@ const paths = {
 
   '/api/design/edit/{id}': {
     put: {
-      summary: 'Edit a design by ID (optionally replace image)',
+      summary: 'Edit a design by ID (up to 3 photos)',
+      description: 'data.images is the full list of photos the design should have: links to keep, and "new" where each attached file goes. Leave images and imageUrl out to keep the photos as they are.',
       tags: ['Design'],
       security: [{ bearerAuth: [] }],
       parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }],
@@ -883,7 +885,8 @@ const paths = {
                   description: 'JSON string of fields to update',
                   example: '{"name":"Updated Dress","price":90000,"status":"Completed"}',
                 },
-                image: { type: 'string', format: 'binary', description: 'Optional new image' },
+                images: { type: 'array', maxItems: 3, items: { type: 'string', format: 'binary' }, description: 'New photos (each max 10MB)' },
+                image: { type: 'string', format: 'binary', description: 'One photo, for older apps: replaces the cover' },
               },
             },
           },

@@ -46,6 +46,7 @@ const MONGO_OWNED = {
   feedback:                              ['userEmail'],
   campaigns:                             ['userEmail', 'tailorId'],
   loyaltyMembers:                        ['tailorId'],
+  fashiontally_loyalty_settings:         ['userEmail'],
   rewards:                               ['tailorId'],
   fashiontally_rewards:                  ['tailorId'],
   payments:                              ['email'],
